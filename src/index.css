@@ -4,11 +4,15 @@
 
 @layer base {
   :root {
+    color-scheme: light;
+    --canvas-rgb: 247 244 238;
+    --surface-rgb: 255 255 255;
+    --surface-muted-rgb: 239 234 224;
     --bg-canvas: #F7F4EE;
     --bg-surface: #FFFFFF;
     --bg-surface-muted: #EFEAE0;
-    --border-subtle: rgba(26, 27, 30, 0.09);
-    --border-strong: rgba(26, 27, 30, 0.16);
+    --border-subtle: rgba(26, 27, 30, 0.11);
+    --border-strong: rgba(26, 27, 30, 0.2);
     --text-primary: #17181C;
     --text-secondary: #5B606E;
     --text-muted: #848A99;
@@ -18,17 +22,36 @@
   }
 
   .dark {
+    color-scheme: dark;
+    --canvas-rgb: 7 9 13;
+    --surface-rgb: 14 18 25;
+    --surface-muted-rgb: 24 30 42;
     --bg-canvas: #07090D;
     --bg-surface: #0E1219;
-    --bg-surface-muted: #141923;
-    --border-subtle: rgba(255, 255, 255, 0.075);
-    --border-strong: rgba(255, 255, 255, 0.14);
+    --bg-surface-muted: #181E2A;
+    --border-subtle: rgba(255, 255, 255, 0.09);
+    --border-strong: rgba(255, 255, 255, 0.16);
     --text-primary: #F3F4F6;
     --text-secondary: #98A1B3;
-    --text-muted: #646D80;
+    --text-muted: #6C7689;
     --accent-gold: #E5BC5E;
     --accent-gold-soft: rgba(229, 188, 94, 0.13);
     --spotlight-color: rgba(229, 188, 94, 0.09);
+  }
+
+  /* Prevent bright white browser autofill boxes in dark mode */
+  .dark input:-webkit-autofill,
+  .dark input:-webkit-autofill:hover,
+  .dark input:-webkit-autofill:focus,
+  .dark select:-webkit-autofill {
+    -webkit-text-fill-color: #F3F4F6;
+    -webkit-box-shadow: 0 0 0px 1000px #181E2A inset;
+    transition: background-color 5000s ease-in-out 0s;
+  }
+
+  .dark option {
+    background-color: #0E1219;
+    color: #F3F4F6;
   }
 
   html {
@@ -68,15 +91,6 @@
 }
 
 @layer utilities {
-  .bg-canvas {
-    background-color: var(--bg-canvas);
-  }
-  .bg-surface {
-    background-color: var(--bg-surface);
-  }
-  .bg-surface-muted {
-    background-color: var(--bg-surface-muted);
-  }
   .border-subtle {
     border-color: var(--border-subtle);
   }

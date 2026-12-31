@@ -91,7 +91,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         email: email.trim().toLowerCase(),
         password,
       });
-      if (error) throw new Error(error.message);
+      if (error) {
+        if (error.message.toLowerCase().includes('invalid api key')) {
+          throw new Error(
+            'Invalid Supabase API key. Check GitHub Secret VITE_SUPABASE_ANON_KEY — paste the Legacy "anon public" key (starts with eyJ...) or exact Publishable key from Supabase → Project Settings → API Keys, then re-run GitHub Actions.'
+          );
+        }
+        throw new Error(error.message);
+      }
       if (data.user) {
         setUser({
           id: data.user.id,
@@ -120,7 +127,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           },
         },
       });
-      if (error) throw new Error(error.message);
+      if (error) {
+        if (error.message.toLowerCase().includes('invalid api key')) {
+          throw new Error(
+            'Invalid Supabase API key. Check GitHub Secret VITE_SUPABASE_ANON_KEY — paste the Legacy "anon public" key (starts with eyJ...) or exact Publishable key from Supabase → Project Settings → API Keys, then re-run GitHub Actions.'
+          );
+        }
+        throw new Error(error.message);
+      }
       if (data.user) {
         const initial = createDefaultAppData({
           displayName: opts.displayName.trim(),

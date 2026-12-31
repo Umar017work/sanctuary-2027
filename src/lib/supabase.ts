@@ -9,16 +9,20 @@ export interface SupabaseConfig {
   source: 'env' | 'runtime' | 'none';
 }
 
+function cleanEnv(val?: string): string {
+  return (val || '').trim().replace(/^["']|["']$/g, '').trim();
+}
+
 export function getSupabaseConfig(): SupabaseConfig {
-  const envUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-  const envKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+  const envUrl = cleanEnv(import.meta.env.VITE_SUPABASE_URL as string | undefined);
+  const envKey = cleanEnv(import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined);
   if (envUrl && envKey) {
-    return { url: envUrl.trim(), anonKey: envKey.trim(), source: 'env' };
+    return { url: envUrl, anonKey: envKey, source: 'env' };
   }
-  const rtUrl = localStorage.getItem(RUNTIME_URL_KEY) || '';
-  const rtKey = localStorage.getItem(RUNTIME_ANON_KEY) || '';
+  const rtUrl = cleanEnv(localStorage.getItem(RUNTIME_URL_KEY) || '');
+  const rtKey = cleanEnv(localStorage.getItem(RUNTIME_ANON_KEY) || '');
   if (rtUrl && rtKey) {
-    return { url: rtUrl.trim(), anonKey: rtKey.trim(), source: 'runtime' };
+    return { url: rtUrl, anonKey: rtKey, source: 'runtime' };
   }
   return { url: '', anonKey: '', source: 'none' };
 }

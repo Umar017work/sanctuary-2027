@@ -25,6 +25,11 @@ export default {
           300: '#DFD6C7',
           400: '#C4B8A3',
         },
+        canvas: 'rgb(var(--canvas-rgb) / <alpha-value>)',
+        surface: {
+          DEFAULT: 'rgb(var(--surface-rgb) / <alpha-value>)',
+          muted: 'rgb(var(--surface-muted-rgb) / <alpha-value>)',
+        },
         gold: {
           300: '#F2D68A',
           400: '#E5BC5E',
