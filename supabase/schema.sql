@@ -10,6 +10,10 @@ create table if not exists public.user_vaults (
 
 alter table public.user_vaults enable row level security;
 
+-- Ensure authenticated users have table-level privileges (RLS still restricts to own row)
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on table public.user_vaults to authenticated;
+
 -- Drop existing policies safely if re-running
 drop policy if exists "Users read own vault" on public.user_vaults;
 drop policy if exists "Users insert own vault" on public.user_vaults;
