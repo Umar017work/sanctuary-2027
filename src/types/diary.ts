@@ -91,10 +91,17 @@ export interface DailyHabitEntry {
   minMode?: boolean;
 }
 
+export interface CheckInResponse {
+  answer: 'yes' | 'no' | 'snooze';
+  answeredAt: string;
+  note?: string;
+}
+
 export interface DailyLog {
   date: string; // YYYY-MM-DD
   habits: Record<string, DailyHabitEntry>;
   scheduleDone: Record<string, boolean>;
+  checkInResponses?: Record<string, CheckInResponse>;
   mood: number; // 1–5
   energy: number; // 1–5
   focus: number; // 1–5
@@ -258,6 +265,8 @@ export interface UserProfile {
   showTradingModule: boolean;
   yearlyBooksTarget: number;
   theme: 'dark' | 'light';
+  checkInDelayMinutes?: number; // default 60 min after schedule block ends
+  checkInNotifications?: boolean; // quiet by default unless toggled on
 }
 
 export interface AppData {

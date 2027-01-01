@@ -8,6 +8,7 @@ import {
   HardDrive,
   LayoutDashboard,
   LogOut,
+  MessageCircleHeart,
   Moon,
   NotebookPen,
   Settings,
@@ -21,6 +22,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
 import { cn, computeDaysLeftIn2027, todayKey } from '../../lib/utils';
+import { countPendingCheckIns } from '../../lib/checkin';
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -35,9 +37,11 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
 
   const log = getOrCreateLog(selectedDate);
   const daysLeft = computeDaysLeftIn2027(todayKey());
+  const pendingCheckIns = countPendingCheckIns(data, todayKey());
 
-  const navItems = [
+  const navItems: { to: string; label: string; icon: typeof LayoutDashboard; badge?: number }[] = [
     { to: '/', label: 'Today', icon: LayoutDashboard },
+    { to: '/checkin', label: 'Check-In', icon: MessageCircleHeart, badge: pendingCheckIns },
     { to: '/diary', label: 'Diary', icon: NotebookPen },
     { to: '/roadmap', label: 'Roadmap', icon: Compass },
     ...(data.profile.showTradingModule
@@ -119,7 +123,12 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
                     active ? 'text-amber-500 dark:text-amber-400' : 'text-muted group-hover:text-primary'
                   )}
                 />
-                <span>{item.label}</span>
+                <span className="flex-1">{item.label}</span>
+                {item.badge && item.badge > 0 ? (
+                  <span className="rounded-full bg-amber-400 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-obsidian-950">
+                    {item.badge}
+                  </span>
+                ) : null}
               </NavLink>
             );
           })}
@@ -263,7 +272,14 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
                 active ? 'text-amber-500 dark:text-amber-400' : 'text-muted'
               )}
             >
-              <Icon className="h-[18px] w-[18px]" />
+              <span className="relative">
+                <Icon className="h-[18px] w-[18px]" />
+                {item.badge && item.badge > 0 ? (
+                  <span className="absolute -right-2 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-400 px-1 font-mono text-[9px] font-bold text-obsidian-950">
+                    {item.badge}
+                  </span>
+                ) : null}
+              </span>
               <span>{item.label}</span>
             </NavLink>
           );

@@ -1,0 +1,19 @@
+{
+  "name": "Sanctuary 2027 — Private Diary & Check-In",
+  "short_name": "Sanctuary",
+  "description": "Private 2027 personal development diary and distraction-free daily Yes/No check-in app.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#07090D",
+  "theme_color": "#07090D",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

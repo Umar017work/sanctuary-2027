@@ -6,6 +6,7 @@ import { DataProvider, useData } from './context/DataContext';
 import { AuthScreen } from './components/layout/AuthScreen';
 import { AppShell } from './components/layout/AppShell';
 import { Dashboard } from './pages/Dashboard';
+import { CheckInPage } from './pages/CheckInPage';
 import { DiaryPage } from './pages/DiaryPage';
 import { RoadmapPage } from './pages/RoadmapPage';
 import { TradingPage } from './pages/TradingPage';
@@ -35,6 +36,7 @@ const AppContent: React.FC = () => {
     <AppShell>
       <Routes>
         <Route path="/" element={<Dashboard />} />
+        <Route path="/checkin" element={<CheckInPage />} />
         <Route path="/diary" element={<DiaryPage />} />
         <Route path="/roadmap" element={<RoadmapPage />} />
         <Route path="/trading" element={<TradingPage />} />
