@@ -13,6 +13,7 @@ import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
 import { SpotlightCard } from '../components/ui/SpotlightCard';
 import { Button, inputClass, labelClass } from '../components/ui/Button';
+import { NumberInput } from '../components/ui/NumberInput';
 import {
   clearRuntimeSupabaseConfig,
   getSupabaseConfig,
@@ -209,14 +210,13 @@ export const SettingsPage: React.FC = () => {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className={labelClass}>1 USD → INR (₹)</label>
-              <input
-                type="number"
+              <NumberInput
                 step="0.1"
                 value={data.profile.usdToInr}
-                onChange={(e) =>
+                onChange={(v) =>
                   updateData((prev) => ({
                     ...prev,
-                    profile: { ...prev.profile, usdToInr: Number(e.target.value) || 86 },
+                    profile: { ...prev.profile, usdToInr: v || 86 },
                   }))
                 }
                 className={inputClass + ' font-mono'}
@@ -224,14 +224,13 @@ export const SettingsPage: React.FC = () => {
             </div>
             <div>
               <label className={labelClass}>1 USD → PKR (Rs)</label>
-              <input
-                type="number"
+              <NumberInput
                 step="0.1"
                 value={data.profile.usdToPkr}
-                onChange={(e) =>
+                onChange={(v) =>
                   updateData((prev) => ({
                     ...prev,
-                    profile: { ...prev.profile, usdToPkr: Number(e.target.value) || 278 },
+                    profile: { ...prev.profile, usdToPkr: v || 278 },
                   }))
                 }
                 className={inputClass + ' font-mono'}

@@ -1,5 +1,5 @@
-import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
-import type { AppData, DailyLog, Habit } from '../types/diary';
+import React, { createContext, useContext, useEffect, useState, useCallback, useRef, useMemo } from 'react';
+import type { AppData, DailyLog, FinancialTransaction, Habit } from '../types/diary';
 import { createDefaultAppData } from '../data/defaults';
 import {
   loadLocalUserData,
@@ -7,13 +7,23 @@ import {
   saveLocalUserData,
   saveSupabaseUserData,
 } from '../lib/storage';
-import { getActiveStage, todayKey } from '../lib/utils';
+import { getActiveStage, todayKey, uid } from '../lib/utils';
+import { computeLiveMetrics, type LiveMetrics } from '../lib/metrics';
 import { useAuth } from './AuthContext';
 
 export type SyncStatus = 'idle' | 'saving' | 'saved' | 'error';
 
+export interface RecordPayoutInput {
+  amountUsd: number;
+  date: string;
+  accountId?: string;
+  note?: string;
+  autoAllocateEmergency?: boolean;
+}
+
 interface DataContextValue {
   data: AppData | null;
+  metrics: LiveMetrics | null;
   loading: boolean;
   syncStatus: SyncStatus;
   syncError: string | null;
@@ -24,6 +34,7 @@ interface DataContextValue {
   getOrCreateLog: (date: string) => DailyLog;
   updateDailyLog: (date: string, updater: (prev: DailyLog) => DailyLog) => void;
   toggleHabitForDate: (date: string, habit: Habit, forceValue?: number) => void;
+  recordPayout: (input: RecordPayoutInput) => void;
   computeDayCompletion: (date: string) => { done: number; total: number; percent: number };
   computeCurrentStreak: (asOfDate?: string) => number;
   toast: (message: string, tone?: 'success' | 'info' | 'error') => void;
@@ -306,6 +317,83 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [data, computeDayCompletion]
   );
 
+  const metrics = useMemo(() => (data ? computeLiveMetrics(data) : null), [data]);
+
+  const recordPayout = useCallback(
+    (input: RecordPayoutInput) => {
+      if (input.amountUsd <= 0) return;
+      updateData((prev) => {
+        const acct = input.accountId
+          ? prev.fundedAccounts.find((a) => a.id === input.accountId)
+          : undefined;
+        const newTxs: FinancialTransaction[] = [
+          {
+            id: uid('tx'),
+            date: input.date,
+            type: 'payout',
+            category: acct ? acct.firm : 'Trading Payout',
+            amountUsd: input.amountUsd,
+            description: acct
+              ? `Payout from ${acct.firm}${acct.label ? ` (${acct.label})` : ''}`
+              : input.note || 'Trading payout',
+            note: input.note,
+            accountId: acct?.id,
+          },
+        ];
+
+        // Optional one-click auto-allocation to Emergency Fund based on user's split
+        if (input.autoAllocateEmergency) {
+          const efRule = prev.financeSettings.allocations.find((a) => a.bucket === 'emergency');
+          if (efRule && efRule.percent > 0) {
+            const efAmount = Math.round((input.amountUsd * efRule.percent) / 100);
+            if (efAmount > 0) {
+              newTxs.push({
+                id: uid('tx'),
+                date: input.date,
+                type: 'savings',
+                category: 'Emergency Fund',
+                amountUsd: efAmount,
+                description: `Auto-split (${efRule.percent}%) from $${input.amountUsd.toLocaleString()} payout`,
+              });
+            }
+          }
+          const chrRule = prev.financeSettings.allocations.find((a) => a.bucket === 'charity');
+          if (chrRule && chrRule.percent > 0) {
+            const chrAmount = Math.round((input.amountUsd * chrRule.percent) / 100);
+            if (chrAmount > 0) {
+              newTxs.push({
+                id: uid('tx'),
+                date: input.date,
+                type: 'charity',
+                category: 'Giving',
+                amountUsd: chrAmount,
+                description: `Auto-split (${chrRule.percent}%) from $${input.amountUsd.toLocaleString()} payout`,
+              });
+            }
+          }
+        }
+
+        return {
+          ...prev,
+          fundedAccounts: acct
+            ? prev.fundedAccounts.map((a) =>
+                a.id === acct.id
+                  ? { ...a, totalPayoutsUsd: (a.totalPayoutsUsd || 0) + input.amountUsd }
+                  : a
+              )
+            : prev.fundedAccounts,
+          transactions: [...newTxs, ...prev.transactions],
+        };
+      });
+      toast(
+        input.autoAllocateEmergency
+          ? `Payout $${input.amountUsd.toLocaleString()} synced across Trading, Money & Roadmap!`
+          : `Payout $${input.amountUsd.toLocaleString()} synced across all tabs!`
+      );
+    },
+    [updateData, toast]
+  );
+
   const pushLocalToCloud = useCallback(async () => {
     if (!user || !data || user.mode !== 'supabase') return;
     setSyncStatus('saving');
@@ -325,6 +413,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     <DataContext.Provider
       value={{
         data,
+        metrics,
         loading,
         syncStatus,
         syncError,
@@ -335,6 +424,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         getOrCreateLog,
         updateDailyLog,
         toggleHabitForDate,
+        recordPayout,
         computeDayCompletion,
         computeCurrentStreak,
         toast,

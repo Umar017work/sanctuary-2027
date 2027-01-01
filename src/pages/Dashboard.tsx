@@ -28,6 +28,8 @@ import { ProgressRing } from '../components/ui/ProgressRing';
 import { Heatmap } from '../components/ui/Heatmap';
 import { PillarIcon } from '../components/ui/PillarIcon';
 import { CurrencyAmount } from '../components/ui/CurrencyAmount';
+import { NumberInput } from '../components/ui/NumberInput';
+import { getResolvedMilestoneValues, METRIC_LINK_OPTIONS } from '../lib/metrics';
 import {
   cn,
   formatReadableDate,
@@ -40,6 +42,7 @@ export const Dashboard: React.FC = () => {
   const navigate = useNavigate();
   const {
     data,
+    metrics,
     selectedDate,
     setSelectedDate,
     getOrCreateLog,
@@ -49,7 +52,7 @@ export const Dashboard: React.FC = () => {
     computeCurrentStreak,
   } = useData();
 
-  if (!data) return null;
+  if (!data || !metrics) return null;
 
   const log = getOrCreateLog(selectedDate);
   const activeStage = getActiveStage(selectedDate, data.stages);
@@ -78,16 +81,10 @@ export const Dashboard: React.FC = () => {
     });
   }, [selectedDate, computeDayCompletion]);
 
-  // Financial snapshot (USD primary)
+  // Financial snapshot (unified live metrics — zero double-counting)
   const monthKey = getMonthKey(selectedDate);
-  const savingsTx = data.transactions
-    .filter((t) => t.type === 'savings')
-    .reduce((acc, t) => acc + t.amountUsd, 0);
-  const emergencyCurrent = data.financeSettings.startingEmergencyFundUsd + savingsTx;
-  const emergencyPct =
-    data.financeSettings.emergencyFundTargetUsd > 0
-      ? Math.min(100, Math.round((emergencyCurrent / data.financeSettings.emergencyFundTargetUsd) * 100))
-      : 0;
+  const emergencyCurrent = metrics.emergencyFundUsd;
+  const emergencyPct = metrics.emergencyPct;
 
   const monthImpulse = data.transactions
     .filter((t) => t.type === 'impulse' && t.date.startsWith(monthKey))
@@ -96,17 +93,10 @@ export const Dashboard: React.FC = () => {
     .filter((t) => (t.type === 'payout' || t.type === 'income') && t.date.startsWith(monthKey))
     .reduce((acc, t) => acc + t.amountUsd, 0);
 
-  // Trading snapshot
-  const totalFundedUsd = data.fundedAccounts
-    .filter((a) => a.status === 'Funded' || a.status === 'Scaling')
-    .reduce((sum, a) => sum + a.sizeUsd, 0);
-  const totalPayoutsUsd =
-    data.fundedAccounts.reduce((sum, a) => sum + a.totalPayoutsUsd, 0) +
-    data.transactions.filter((t) => t.type === 'payout').reduce((sum, t) => sum + t.amountUsd, 0);
-  const avgExecution =
-    data.trades.length > 0
-      ? (data.trades.reduce((sum, t) => sum + t.executionScore, 0) / data.trades.length).toFixed(1)
-      : '—';
+  // Trading snapshot (unified live metrics)
+  const totalFundedUsd = metrics.activeFundedCapitalUsd;
+  const totalPayoutsUsd = metrics.totalPayoutsUsd;
+  const avgExecution = metrics.avgExecutionScore !== null ? metrics.avgExecutionScore.toFixed(1) : '—';
 
   const getStageTarget = (habitId: string) => {
     const h = data.habits.find((x) => x.id === habitId);
@@ -476,13 +466,10 @@ export const Dashboard: React.FC = () => {
                         >
                           −
                         </button>
-                        <input
-                          type="number"
+                        <NumberInput
                           min={0}
                           value={value}
-                          onChange={(e) =>
-                            toggleHabitForDate(selectedDate, habit, Number(e.target.value) || 0)
-                          }
+                          onChange={(num) => toggleHabitForDate(selectedDate, habit, num)}
                           className="h-7 w-14 rounded-lg border border-subtle bg-surface text-center font-mono text-xs font-semibold text-primary focus:border-amber-400/60 focus:outline-none"
                         />
                         <button
@@ -586,6 +573,72 @@ export const Dashboard: React.FC = () => {
           </SpotlightCard>
         </div>
       </div>
+
+      {/* Live Synced Achievements Strip */}
+      {data.milestones.length > 0 && (
+        <SpotlightCard className="p-6">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-semibold text-primary">Live Achievements Progress</h2>
+              <p className="text-xs text-muted">
+                Automatically synced from Trading, Money, Reading &amp; your Daily Streak.
+              </p>
+            </div>
+            <Link
+              to="/roadmap"
+              className="text-xs font-medium text-amber-500 hover:underline dark:text-amber-400"
+            >
+              Manage in Roadmap →
+            </Link>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {data.milestones.slice(0, 4).map((m) => {
+              const resolved = getResolvedMilestoneValues(m, data, metrics, streak);
+              const meta = METRIC_LINK_OPTIONS.find((x) => x.value === resolved.link);
+              const pillar = data.pillars.find((p) => p.id === m.pillarId);
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => navigate(meta?.route || '/roadmap')}
+                  className="rounded-xl border border-subtle bg-surface-muted/40 p-4 text-left transition hover:-translate-y-0.5 hover:border-amber-400/35"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted">
+                      {resolved.isLive && (
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                      )}
+                      {meta?.shortSource || 'Goal'}
+                    </span>
+                    <span className="font-mono text-xs font-bold text-amber-400">
+                      {resolved.percent}%
+                    </span>
+                  </div>
+                  <p className="mt-2 truncate text-xs font-semibold text-primary">{m.title}</p>
+                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface">
+                    <motion.div
+                      initial={{ width: 0 }}
+                      animate={{ width: `${resolved.percent}%` }}
+                      transition={{ duration: 0.65 }}
+                      className="h-full rounded-full"
+                      style={{
+                        backgroundColor: resolved.completed
+                          ? '#10B981'
+                          : pillar?.color || '#E5BC5E',
+                      }}
+                    />
+                  </div>
+                  <p className="mt-2 font-mono text-[11px] text-secondary">
+                    {m.unit === 'USD'
+                      ? `$${resolved.currentValue.toLocaleString()} / $${resolved.targetValue.toLocaleString()}`
+                      : `${resolved.currentValue.toLocaleString()} / ${resolved.targetValue.toLocaleString()} ${m.unit}`}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        </SpotlightCard>
+      )}
 
       {/* Full Year 2027 Consistency Heatmap */}
       <SpotlightCard className="p-6">

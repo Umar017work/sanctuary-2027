@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
   AlertTriangle,
+  Banknote,
   Pencil,
   Plus,
   ShieldCheck,
@@ -22,6 +24,7 @@ import { useData } from '../context/DataContext';
 import { SpotlightCard } from '../components/ui/SpotlightCard';
 import { Button, inputClass, labelClass } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
+import { NumberInput } from '../components/ui/NumberInput';
 import { CurrencyAmount } from '../components/ui/CurrencyAmount';
 import { cn, todayKey, uid } from '../lib/utils';
 import type { FundedAccount, TradeEmotion, TradeLog } from '../types/diary';
@@ -38,12 +41,20 @@ const EMOTIONS: TradeEmotion[] = [
 ];
 
 export const TradingPage: React.FC = () => {
-  const { data, updateData, toast } = useData();
+  const { data, metrics, updateData, recordPayout, toast } = useData();
   const [tradeModal, setTradeModal] = useState(false);
   const [acctModal, setAcctModal] = useState(false);
+  const [payoutModal, setPayoutModal] = useState(false);
   const [settingsModal, setSettingsModal] = useState(false);
   const [editingAcct, setEditingAcct] = useState<FundedAccount | null>(null);
   const [newRule, setNewRule] = useState('');
+  const [payoutForm, setPayoutForm] = useState({
+    accountId: '',
+    amountUsd: 0,
+    date: todayKey(),
+    note: '',
+    autoAllocateEmergency: true,
+  });
 
   const [tradeForm, setTradeForm] = useState<Omit<TradeLog, 'id'>>({
     date: todayKey(),
@@ -74,12 +85,10 @@ export const TradingPage: React.FC = () => {
     notes: '',
   });
 
-  if (!data) return null;
+  if (!data || !metrics) return null;
 
-  const totalFunded = data.fundedAccounts
-    .filter((a) => a.status === 'Funded' || a.status === 'Scaling')
-    .reduce((s, a) => s + a.sizeUsd, 0);
-  const totalPayouts = data.fundedAccounts.reduce((s, a) => s + a.totalPayoutsUsd, 0);
+  const totalFunded = metrics.activeFundedCapitalUsd;
+  const totalPayouts = metrics.totalPayoutsUsd;
   const capitalPct =
     data.tradingSettings.fundedCapitalTargetUsd > 0
       ? Math.min(100, Math.round((totalFunded / data.tradingSettings.fundedCapitalTargetUsd) * 100))
@@ -94,34 +103,37 @@ export const TradingPage: React.FC = () => {
     [data.trades]
   );
 
-  const stats = useMemo(() => {
-    const n = data.trades.length;
-    if (n === 0) {
-      return {
-        avgExec: 0,
-        ruleAdherence: 0,
-        netPnl: 0,
-        winRate: 0,
-        emotionalAlerts: 0,
-      };
-    }
-    const avgExec = data.trades.reduce((s, t) => s + t.executionScore, 0) / n;
-    const perfectRules = data.trades.filter(
-      (t) => t.followedPlan && t.properStopLoss && t.respectedMaxRisk && t.noChasing
-    ).length;
-    const wins = data.trades.filter((t) => t.pnlUsd > 0).length;
-    const netPnl = data.trades.reduce((s, t) => s + t.pnlUsd, 0);
-    const emotionalAlerts = data.trades.filter(
-      (t) => t.emotions.includes('FOMO') || t.emotions.includes('Revenge')
-    ).length;
-    return {
-      avgExec: Number(avgExec.toFixed(1)),
-      ruleAdherence: Math.round((perfectRules / n) * 100),
-      netPnl,
-      winRate: Math.round((wins / n) * 100),
-      emotionalAlerts,
-    };
-  }, [data.trades]);
+  const stats = {
+    avgExec: metrics.avgExecutionScore ?? 0,
+    ruleAdherence: metrics.ruleAdherencePct,
+    netPnl: metrics.netTradePnlUsd,
+    winRate: metrics.tradeWinRatePct,
+    emotionalAlerts: metrics.emotionalAlertCount,
+  };
+
+  const openRecordPayout = (accountId = '') => {
+    setPayoutForm({
+      accountId: accountId || data.fundedAccounts[0]?.id || '',
+      amountUsd: 0,
+      date: todayKey(),
+      note: '',
+      autoAllocateEmergency: true,
+    });
+    setPayoutModal(true);
+  };
+
+  const submitPayout = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (payoutForm.amountUsd <= 0) return;
+    recordPayout({
+      amountUsd: payoutForm.amountUsd,
+      date: payoutForm.date,
+      accountId: payoutForm.accountId || undefined,
+      note: payoutForm.note,
+      autoAllocateEmergency: payoutForm.autoAllocateEmergency,
+    });
+    setPayoutModal(false);
+  };
 
   const chartData = useMemo(() => {
     let cumulative = 0;
@@ -196,7 +208,11 @@ export const TradingPage: React.FC = () => {
         : [...prev.fundedAccounts, { id: uid('acct'), ...acctForm }],
     }));
     setAcctModal(false);
-    toast(editingAcct ? 'Account updated' : 'Funded account added');
+    toast(
+      editingAcct
+        ? 'Account updated — Roadmap & Dashboard synced!'
+        : 'Funded account added — Roadmap achievement bar updated!'
+    );
   };
 
   return (
@@ -215,7 +231,10 @@ export const TradingPage: React.FC = () => {
         </div>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="secondary" onClick={() => setSettingsModal(true)}>
-            <Pencil className="h-3.5 w-3.5" /> Edit Targets
+            <Pencil className="h-3.5 w-3.5" /> Targets
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => openRecordPayout()}>
+            <Banknote className="h-3.5 w-3.5 text-emerald-400" /> Record Payout
           </Button>
           <Button size="sm" variant="secondary" onClick={openAddAcct}>
             <Plus className="h-3.5 w-3.5" /> Account
@@ -470,26 +489,35 @@ export const TradingPage: React.FC = () => {
                     </p>
                   </div>
                 </div>
-                <div className="mt-3 flex justify-end gap-2">
+                <div className="mt-3 flex items-center justify-between gap-2 border-t border-subtle pt-2.5">
                   <button
                     type="button"
-                    onClick={() => openEditAcct(a)}
-                    className="text-xs text-secondary hover:text-primary"
+                    onClick={() => openRecordPayout(a.id)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/12 px-2.5 py-1 text-[11px] font-semibold text-emerald-400 transition hover:bg-emerald-500/20"
                   >
-                    Edit
+                    <Banknote className="h-3 w-3" /> + Payout
                   </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateData((prev) => ({
-                        ...prev,
-                        fundedAccounts: prev.fundedAccounts.filter((x) => x.id !== a.id),
-                      }))
-                    }
-                    className="text-xs text-muted hover:text-rose-400"
-                  >
-                    Delete
-                  </button>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openEditAcct(a)}
+                      className="text-xs text-secondary hover:text-primary"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateData((prev) => ({
+                          ...prev,
+                          fundedAccounts: prev.fundedAccounts.filter((x) => x.id !== a.id),
+                        }))
+                      }
+                      className="text-xs text-muted hover:text-rose-400"
+                    >
+                      Delete
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}
@@ -660,37 +688,28 @@ export const TradingPage: React.FC = () => {
             </div>
             <div>
               <label className={labelClass}>Risk %</label>
-              <input
-                type="number"
+              <NumberInput
                 step="0.1"
                 value={tradeForm.riskPercent}
-                onChange={(e) =>
-                  setTradeForm({ ...tradeForm, riskPercent: Number(e.target.value) || 0 })
-                }
+                onChange={(v) => setTradeForm({ ...tradeForm, riskPercent: v })}
                 className={inputClass + ' font-mono'}
               />
             </div>
             <div>
               <label className={labelClass}>Actual R</label>
-              <input
-                type="number"
+              <NumberInput
                 step="0.1"
                 value={tradeForm.actualR}
-                onChange={(e) =>
-                  setTradeForm({ ...tradeForm, actualR: Number(e.target.value) || 0 })
-                }
+                onChange={(v) => setTradeForm({ ...tradeForm, actualR: v })}
                 className={inputClass + ' font-mono'}
               />
             </div>
             <div>
               <label className={labelClass}>P&L (USD)</label>
-              <input
-                type="number"
+              <NumberInput
                 step="1"
                 value={tradeForm.pnlUsd}
-                onChange={(e) =>
-                  setTradeForm({ ...tradeForm, pnlUsd: Number(e.target.value) || 0 })
-                }
+                onChange={(v) => setTradeForm({ ...tradeForm, pnlUsd: v })}
                 className={inputClass + ' font-mono'}
               />
             </div>
@@ -810,21 +829,17 @@ export const TradingPage: React.FC = () => {
           <div className="grid grid-cols-3 gap-3">
             <div>
               <label className={labelClass}>Size (USD)</label>
-              <input
-                type="number"
+              <NumberInput
                 value={acctForm.sizeUsd}
-                onChange={(e) => setAcctForm({ ...acctForm, sizeUsd: Number(e.target.value) || 0 })}
+                onChange={(v) => setAcctForm({ ...acctForm, sizeUsd: v })}
                 className={inputClass + ' font-mono'}
               />
             </div>
             <div>
               <label className={labelClass}>Payouts (USD)</label>
-              <input
-                type="number"
+              <NumberInput
                 value={acctForm.totalPayoutsUsd}
-                onChange={(e) =>
-                  setAcctForm({ ...acctForm, totalPayoutsUsd: Number(e.target.value) || 0 })
-                }
+                onChange={(v) => setAcctForm({ ...acctForm, totalPayoutsUsd: v })}
                 className={inputClass + ' font-mono'}
               />
             </div>
@@ -857,6 +872,92 @@ export const TradingPage: React.FC = () => {
         </form>
       </Modal>
 
+      {/* Record Payout Modal (syncs Trading + Money + Roadmap + Dashboard) */}
+      <Modal
+        open={payoutModal}
+        onClose={() => setPayoutModal(false)}
+        title="Record Trading Payout"
+        subtitle="Automatically updates Trading, Money, Dashboard & Roadmap Achievements — zero double-counting."
+      >
+        <form onSubmit={submitPayout} className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className={labelClass}>Payout amount (USD)</label>
+              <NumberInput
+                required
+                min={1}
+                placeholder="e.g. 500"
+                value={payoutForm.amountUsd}
+                onChange={(v) => setPayoutForm((f) => ({ ...f, amountUsd: v }))}
+                className={inputClass + ' font-mono text-base font-semibold'}
+              />
+            </div>
+            <div>
+              <label className={labelClass}>Date received</label>
+              <input
+                type="date"
+                required
+                value={payoutForm.date}
+                onChange={(e) => setPayoutForm((f) => ({ ...f, date: e.target.value }))}
+                className={inputClass + ' font-mono'}
+              />
+            </div>
+          </div>
+
+          {data.fundedAccounts.length > 0 && (
+            <div>
+              <label className={labelClass}>Linked account</label>
+              <select
+                value={payoutForm.accountId}
+                onChange={(e) => setPayoutForm((f) => ({ ...f, accountId: e.target.value }))}
+                className={inputClass}
+              >
+                <option value="">General / Unlinked payout</option>
+                {data.fundedAccounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.firm} {a.label ? `(${a.label})` : ''} — ${a.sizeUsd.toLocaleString()}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div>
+            <label className={labelClass}>Optional note</label>
+            <input
+              type="text"
+              placeholder="e.g. Bi-weekly payout #1"
+              value={payoutForm.note}
+              onChange={(e) => setPayoutForm((f) => ({ ...f, note: e.target.value }))}
+              className={inputClass}
+            />
+          </div>
+
+          <label className="flex items-start gap-2.5 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] p-3 text-xs text-secondary">
+            <input
+              type="checkbox"
+              checked={payoutForm.autoAllocateEmergency}
+              onChange={(e) =>
+                setPayoutForm((f) => ({ ...f, autoAllocateEmergency: e.target.checked }))
+              }
+              className="mt-0.5 accent-emerald-400"
+            />
+            <span>
+              <strong className="text-emerald-400">Auto-split to Emergency Fund &amp; Giving</strong>
+              <br />
+              Applies your allocation percentages from <Link to="/finance" className="underline">Money</Link> automatically when saved.
+            </span>
+          </label>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="ghost" onClick={() => setPayoutModal(false)}>
+              Cancel
+            </Button>
+            <Button type="submit">Record &amp; Sync Payout</Button>
+          </div>
+        </form>
+      </Modal>
+
       {/* Settings Modal */}
       <Modal
         open={settingsModal}
@@ -867,16 +968,12 @@ export const TradingPage: React.FC = () => {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className={labelClass}>Funded Capital Target (USD)</label>
-              <input
-                type="number"
+              <NumberInput
                 value={data.tradingSettings.fundedCapitalTargetUsd}
-                onChange={(e) =>
+                onChange={(v) =>
                   updateData((prev) => ({
                     ...prev,
-                    tradingSettings: {
-                      ...prev.tradingSettings,
-                      fundedCapitalTargetUsd: Number(e.target.value) || 0,
-                    },
+                    tradingSettings: { ...prev.tradingSettings, fundedCapitalTargetUsd: v },
                   }))
                 }
                 className={inputClass + ' font-mono'}
@@ -884,16 +981,12 @@ export const TradingPage: React.FC = () => {
             </div>
             <div>
               <label className={labelClass}>Annual Payout Target (USD)</label>
-              <input
-                type="number"
+              <NumberInput
                 value={data.tradingSettings.annualPayoutTargetUsd}
-                onChange={(e) =>
+                onChange={(v) =>
                   updateData((prev) => ({
                     ...prev,
-                    tradingSettings: {
-                      ...prev.tradingSettings,
-                      annualPayoutTargetUsd: Number(e.target.value) || 0,
-                    },
+                    tradingSettings: { ...prev.tradingSettings, annualPayoutTargetUsd: v },
                   }))
                 }
                 className={inputClass + ' font-mono'}
@@ -903,17 +996,13 @@ export const TradingPage: React.FC = () => {
           <div className="grid grid-cols-3 gap-3">
             <div>
               <label className={labelClass}>Max Risk / Trade %</label>
-              <input
-                type="number"
+              <NumberInput
                 step="0.1"
                 value={data.tradingSettings.maxRiskPerTradePercent}
-                onChange={(e) =>
+                onChange={(v) =>
                   updateData((prev) => ({
                     ...prev,
-                    tradingSettings: {
-                      ...prev.tradingSettings,
-                      maxRiskPerTradePercent: Number(e.target.value) || 0,
-                    },
+                    tradingSettings: { ...prev.tradingSettings, maxRiskPerTradePercent: v },
                   }))
                 }
                 className={inputClass + ' font-mono'}
@@ -921,17 +1010,13 @@ export const TradingPage: React.FC = () => {
             </div>
             <div>
               <label className={labelClass}>Daily Loss Cap %</label>
-              <input
-                type="number"
+              <NumberInput
                 step="0.1"
                 value={data.tradingSettings.maxDailyLossPercent}
-                onChange={(e) =>
+                onChange={(v) =>
                   updateData((prev) => ({
                     ...prev,
-                    tradingSettings: {
-                      ...prev.tradingSettings,
-                      maxDailyLossPercent: Number(e.target.value) || 0,
-                    },
+                    tradingSettings: { ...prev.tradingSettings, maxDailyLossPercent: v },
                   }))
                 }
                 className={inputClass + ' font-mono'}
@@ -939,22 +1024,21 @@ export const TradingPage: React.FC = () => {
             </div>
             <div>
               <label className={labelClass}>Max Trades / Day</label>
-              <input
-                type="number"
+              <NumberInput
                 value={data.tradingSettings.maxTradesPerDay}
-                onChange={(e) =>
+                onChange={(v) =>
                   updateData((prev) => ({
                     ...prev,
-                    tradingSettings: {
-                      ...prev.tradingSettings,
-                      maxTradesPerDay: Number(e.target.value) || 1,
-                    },
+                    tradingSettings: { ...prev.tradingSettings, maxTradesPerDay: v || 1 },
                   }))
                 }
                 className={inputClass + ' font-mono'}
               />
             </div>
           </div>
+          <p className="text-[11px] text-muted">
+            These targets automatically stay synced with your Achievement bars in Roadmap.
+          </p>
           <div className="flex justify-end pt-2">
             <Button onClick={() => setSettingsModal(false)}>Done</Button>
           </div>

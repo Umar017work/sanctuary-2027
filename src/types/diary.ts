@@ -62,6 +62,16 @@ export interface ScheduleBlock {
   note?: string;
 }
 
+export type MilestoneMetricLink =
+  | 'manual'
+  | 'funded_capital'
+  | 'total_payouts'
+  | 'emergency_fund'
+  | 'investments'
+  | 'gold_reserve'
+  | 'books_completed'
+  | 'habit_streak';
+
 export interface Milestone {
   id: string;
   pillarId: string;
@@ -72,6 +82,7 @@ export interface Milestone {
   deadline: string; // YYYY-MM-DD
   completed: boolean;
   notes?: string;
+  linkedMetric?: MilestoneMetricLink;
 }
 
 export interface DailyHabitEntry {
@@ -167,6 +178,7 @@ export interface FinancialTransaction {
   amountUsd: number;
   description: string;
   note?: string;
+  accountId?: string;
 }
 
 export interface AllocationRule {

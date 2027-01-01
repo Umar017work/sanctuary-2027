@@ -14,6 +14,7 @@ import { useData } from '../context/DataContext';
 import { SpotlightCard } from '../components/ui/SpotlightCard';
 import { Button, inputClass, labelClass } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
+import { NumberInput } from '../components/ui/NumberInput';
 import { cn, formatReadableDate, uid } from '../lib/utils';
 import type { ScheduleBlock } from '../types/diary';
 
@@ -225,17 +226,16 @@ export const DiaryPage: React.FC = () => {
               Phone screen time (hrs)
             </span>
           </label>
-          <input
-            type="number"
+          <NumberInput
             step="0.25"
-            min="0"
-            max="24"
+            min={0}
+            max={24}
             placeholder="e.g. 2.5"
-            value={log.phoneHours ?? ''}
-            onChange={(e) =>
+            value={log.phoneHours}
+            onChange={(num) =>
               updateDailyLog(selectedDate, (p) => ({
                 ...p,
-                phoneHours: e.target.value === '' ? undefined : Number(e.target.value),
+                phoneHours: num === 0 ? undefined : num,
               }))
             }
             className={inputClass + ' font-mono'}

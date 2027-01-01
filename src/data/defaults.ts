@@ -298,7 +298,8 @@ const DEFAULT_MILESTONES: Milestone[] = [
     unit: 'USD',
     deadline: '2027-09-30',
     completed: false,
-    notes: 'Edit this target anytime to match your personal reserve goal.',
+    linkedMetric: 'emergency_fund',
+    notes: 'Auto-syncs live from Money → Emergency Reserve.',
   },
   {
     id: 'ms-funded',
@@ -309,7 +310,8 @@ const DEFAULT_MILESTONES: Milestone[] = [
     unit: 'USD',
     deadline: '2027-12-31',
     completed: false,
-    notes: 'Adjust to your own realistic milestone ladder.',
+    linkedMetric: 'funded_capital',
+    notes: 'Auto-syncs live whenever you add or edit funded accounts in Trading.',
   },
   {
     id: 'ms-payout',
@@ -320,7 +322,8 @@ const DEFAULT_MILESTONES: Milestone[] = [
     unit: 'USD',
     deadline: '2027-12-31',
     completed: false,
-    notes: 'Focus on execution score first; payouts follow.',
+    linkedMetric: 'total_payouts',
+    notes: 'Auto-syncs live from payouts recorded in Trading or Money.',
   },
   {
     id: 'ms-books',
@@ -331,7 +334,8 @@ const DEFAULT_MILESTONES: Milestone[] = [
     unit: 'books',
     deadline: '2027-12-31',
     completed: false,
-    notes: 'Quality notes over speed-reading.',
+    linkedMetric: 'books_completed',
+    notes: 'Auto-syncs live when you complete books in Reading.',
   },
 ];
 

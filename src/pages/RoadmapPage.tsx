@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
+  ArrowUpRight,
   CheckCircle2,
+  Link2,
   Pencil,
   Plus,
   ShieldAlert,
@@ -13,9 +16,23 @@ import { useData } from '../context/DataContext';
 import { SpotlightCard } from '../components/ui/SpotlightCard';
 import { Button, inputClass, labelClass } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
+import { NumberInput } from '../components/ui/NumberInput';
 import { PILLAR_ICON_OPTIONS, PillarIcon } from '../components/ui/PillarIcon';
+import { CurrencyAmount } from '../components/ui/CurrencyAmount';
+import {
+  getResolvedMilestoneValues,
+  METRIC_LINK_OPTIONS,
+  resolveMilestoneLink,
+} from '../lib/metrics';
 import { cn, uid } from '../lib/utils';
-import type { Habit, Milestone, Pillar, PillarIconName, StageDefinition } from '../types/diary';
+import type {
+  Habit,
+  Milestone,
+  MilestoneMetricLink,
+  Pillar,
+  PillarIconName,
+  StageDefinition,
+} from '../types/diary';
 
 const COLOR_SWATCHES = [
   '#10B981',
@@ -29,7 +46,7 @@ const COLOR_SWATCHES = [
 ];
 
 export const RoadmapPage: React.FC = () => {
-  const { data, updateData, toast } = useData();
+  const { data, metrics, computeCurrentStreak, updateData, toast } = useData();
   const [tab, setTab] = useState<'habits' | 'pillars' | 'milestones' | 'stages'>('habits');
 
   // Pillar modal
@@ -55,7 +72,8 @@ export const RoadmapPage: React.FC = () => {
   // Recovery rule input
   const [newRule, setNewRule] = useState('');
 
-  if (!data) return null;
+  if (!data || !metrics) return null;
+  const currentStreak = computeCurrentStreak();
 
   const openNewPillar = () => {
     setEditingPillar(null);
@@ -164,6 +182,7 @@ export const RoadmapPage: React.FC = () => {
       unit: 'USD',
       deadline: '2027-12-31',
       completed: false,
+      linkedMetric: 'manual',
       notes: '',
     });
     setMilestoneModal(true);
@@ -171,21 +190,58 @@ export const RoadmapPage: React.FC = () => {
 
   const openEditMilestone = (m: Milestone) => {
     setEditingMilestone(m);
-    setMsForm({ ...m });
+    const resolved = getResolvedMilestoneValues(m, data, metrics, currentStreak);
+    setMsForm({
+      ...m,
+      linkedMetric: resolved.link,
+      currentValue: resolved.currentValue,
+      targetValue: resolved.targetValue,
+    });
     setMilestoneModal(true);
   };
 
   const saveMilestone = (e: React.FormEvent) => {
     e.preventDefault();
     if (!msForm || !msForm.title.trim()) return;
-    updateData((prev) => ({
-      ...prev,
-      milestones: editingMilestone
-        ? prev.milestones.map((m) => (m.id === editingMilestone.id ? msForm : m))
-        : [...prev.milestones, msForm],
-    }));
+    const link = msForm.linkedMetric || 'manual';
+    updateData((prev) => {
+      // Bidirectional target sync with linked modules
+      let nextTrading = prev.tradingSettings;
+      let nextFinance = prev.financeSettings;
+      let nextProfile = prev.profile;
+
+      if (link === 'funded_capital') {
+        nextTrading = { ...nextTrading, fundedCapitalTargetUsd: msForm.targetValue };
+      } else if (link === 'total_payouts') {
+        nextTrading = { ...nextTrading, annualPayoutTargetUsd: msForm.targetValue };
+      } else if (link === 'emergency_fund') {
+        nextFinance = { ...nextFinance, emergencyFundTargetUsd: msForm.targetValue };
+      } else if (link === 'investments') {
+        nextFinance = { ...nextFinance, longTermInvestTargetUsd: msForm.targetValue };
+      } else if (link === 'gold_reserve') {
+        nextFinance = { ...nextFinance, goldFundTargetUsd: msForm.targetValue };
+      } else if (link === 'books_completed') {
+        nextProfile = { ...nextProfile, yearlyBooksTarget: Math.max(1, msForm.targetValue) };
+      }
+
+      return {
+        ...prev,
+        profile: nextProfile,
+        tradingSettings: nextTrading,
+        financeSettings: nextFinance,
+        milestones: editingMilestone
+          ? prev.milestones.map((m) => (m.id === editingMilestone.id ? msForm : m))
+          : [...prev.milestones, msForm],
+      };
+    });
     setMilestoneModal(false);
-    toast(editingMilestone ? 'Milestone updated' : 'Milestone added');
+    toast(
+      link !== 'manual'
+        ? 'Achievement & linked target synced everywhere!'
+        : editingMilestone
+        ? 'Milestone updated'
+        : 'Milestone added'
+    );
   };
 
   const updateStage = (id: string, patch: Partial<StageDefinition>) => {
@@ -418,30 +474,52 @@ export const RoadmapPage: React.FC = () => {
           ) : (
             data.milestones.map((m) => {
               const pillar = data.pillars.find((p) => p.id === m.pillarId);
-              const pct =
-                m.targetValue > 0
-                  ? Math.min(100, Math.round((m.currentValue / m.targetValue) * 100))
-                  : 0;
+              const resolved = getResolvedMilestoneValues(m, data, metrics, currentStreak);
+              const linkMeta = METRIC_LINK_OPTIONS.find((x) => x.value === resolved.link);
+              const remaining = Math.max(0, resolved.targetValue - resolved.currentValue);
+              const isUsd = m.unit.toUpperCase() === 'USD';
+
               return (
-                <SpotlightCard key={m.id} className="p-5">
+                <SpotlightCard
+                  key={m.id}
+                  className={cn(
+                    'p-6 transition-transform duration-150 hover:-translate-y-0.5',
+                    resolved.completed && 'border-emerald-500/40'
+                  )}
+                  glowColor={`${resolved.completed ? '#10B981' : pillar?.color || '#E5BC5E'}26`}
+                >
                   <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <span
-                        className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider"
-                        style={{
-                          backgroundColor: `${pillar?.color || '#E5BC5E'}1C`,
-                          color: pillar?.color || '#E5BC5E',
-                        }}
-                      >
-                        <Target className="h-3 w-3" />
-                        {pillar?.name || 'Personal'}
-                      </span>
-                      <h3 className="mt-2 flex items-center gap-2 text-base font-semibold text-primary">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider"
+                          style={{
+                            backgroundColor: `${pillar?.color || '#E5BC5E'}1C`,
+                            color: pillar?.color || '#E5BC5E',
+                          }}
+                        >
+                          <Target className="h-3 w-3" />
+                          {pillar?.name || 'Personal'}
+                        </span>
+                        {resolved.isLive && (
+                          <Link
+                            to={linkMeta?.route || '/'}
+                            className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-400 transition hover:bg-emerald-500/20"
+                          >
+                            <Link2 className="h-2.5 w-2.5" />
+                            Live from {linkMeta?.shortSource}
+                            <ArrowUpRight className="h-2.5 w-2.5" />
+                          </Link>
+                        )}
+                      </div>
+                      <h3 className="mt-2.5 flex items-center gap-2 text-base font-semibold text-primary">
                         {m.title}
-                        {m.completed && <CheckCircle2 className="h-4 w-4 text-emerald-400" />}
+                        {resolved.completed && (
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                        )}
                       </h3>
                       <p className="mt-0.5 font-mono text-[11px] text-muted">
-                        Target date: {m.deadline}
+                        Deadline: {m.deadline}
                       </p>
                     </div>
                     <div className="flex gap-1">
@@ -449,6 +527,7 @@ export const RoadmapPage: React.FC = () => {
                         type="button"
                         onClick={() => openEditMilestone(m)}
                         className="rounded-lg p-1.5 text-secondary hover:bg-surface-muted hover:text-primary"
+                        title="Edit achievement"
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
@@ -461,31 +540,86 @@ export const RoadmapPage: React.FC = () => {
                           }))
                         }
                         className="rounded-lg p-1.5 text-muted hover:text-rose-400"
+                        title="Delete achievement"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   </div>
 
-                  <div className="mt-4 space-y-2">
-                    <div className="flex items-center justify-between text-xs font-mono">
-                      <span className="text-primary">
-                        {m.currentValue.toLocaleString()} / {m.targetValue.toLocaleString()} {m.unit}
+                  {/* Hero progress numbers */}
+                  <div className="mt-5 flex items-end justify-between gap-3">
+                    <div>
+                      {isUsd ? (
+                        <CurrencyAmount
+                          amountUsd={resolved.currentValue}
+                          profile={data.profile}
+                          className="text-2xl font-bold"
+                        />
+                      ) : (
+                        <p className="font-mono text-2xl font-bold tabular-nums text-primary">
+                          {resolved.currentValue.toLocaleString()}{' '}
+                          <span className="text-sm font-normal text-muted">{m.unit}</span>
+                        </p>
+                      )}
+                      <p className="mt-0.5 font-mono text-[11px] text-muted">
+                        Goal:{' '}
+                        {isUsd
+                          ? `$${resolved.targetValue.toLocaleString()}`
+                          : `${resolved.targetValue.toLocaleString()} ${m.unit}`}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <span
+                        className={cn(
+                          'font-mono text-2xl font-bold tabular-nums',
+                          resolved.completed ? 'text-emerald-400' : 'text-amber-400'
+                        )}
+                      >
+                        {resolved.percent}%
                       </span>
-                      <span className="text-amber-500 dark:text-amber-300 font-semibold">{pct}%</span>
+                      <p className="font-mono text-[10px] text-muted">
+                        {resolved.completed
+                          ? 'Achieved!'
+                          : isUsd
+                          ? `$${remaining.toLocaleString()} left`
+                          : `${remaining.toLocaleString()} left`}
+                      </p>
                     </div>
-                    <div className="h-2 overflow-hidden rounded-full bg-surface-muted">
-                      <div
-                        className="h-full rounded-full transition-all duration-500"
-                        style={{ width: `${pct}%`, backgroundColor: pillar?.color || '#E5BC5E' }}
-                      />
+                  </div>
+
+                  {/* Gradient Progress Bar */}
+                  <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-surface-muted">
+                    <motion.div
+                      initial={{ width: 0 }}
+                      animate={{ width: `${resolved.percent}%` }}
+                      transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
+                      className="h-full rounded-full"
+                      style={{
+                        background: resolved.completed
+                          ? 'linear-gradient(90deg, #10B981, #34D399)'
+                          : `linear-gradient(90deg, ${pillar?.color || '#E5BC5E'}, #E5BC5E)`,
+                      }}
+                    />
+                  </div>
+
+                  {resolved.isLive ? (
+                    <div className="mt-3 flex items-center justify-between text-[11px] text-muted">
+                      <span>Updates automatically when you edit {linkMeta?.shortSource}.</span>
+                      <Link
+                        to={linkMeta?.route || '/'}
+                        className="font-semibold text-amber-400 hover:underline"
+                      >
+                        Update in {linkMeta?.shortSource} →
+                      </Link>
                     </div>
+                  ) : (
                     <input
                       type="range"
                       min={0}
-                      max={m.targetValue || 100}
-                      step={m.targetValue >= 1000 ? 50 : 1}
-                      value={m.currentValue}
+                      max={resolved.targetValue || 100}
+                      step={resolved.targetValue >= 1000 ? 50 : 1}
+                      value={resolved.currentValue}
                       onChange={(e) => {
                         const val = Number(e.target.value);
                         updateData((prev) => ({
@@ -497,9 +631,10 @@ export const RoadmapPage: React.FC = () => {
                           ),
                         }));
                       }}
-                      className="w-full accent-amber-400"
+                      className="mt-3 w-full accent-amber-400"
                     />
-                  </div>
+                  )}
+
                   {m.notes && <p className="mt-2 text-xs text-muted">{m.notes}</p>}
                 </SpotlightCard>
               );
@@ -775,13 +910,12 @@ export const RoadmapPage: React.FC = () => {
               </div>
               <div>
                 <label className={labelClass}>Days / week</label>
-                <input
-                  type="number"
+                <NumberInput
                   min={1}
                   max={7}
                   value={habitForm.weeklyFrequency}
-                  onChange={(e) =>
-                    setHabitForm({ ...habitForm, weeklyFrequency: Number(e.target.value) || 1 })
+                  onChange={(num) =>
+                    setHabitForm({ ...habitForm, weeklyFrequency: num || 1 })
                   }
                   className={inputClass + ' font-mono'}
                 />
@@ -819,12 +953,10 @@ export const RoadmapPage: React.FC = () => {
                         <label className="mb-1 block text-[10px] font-medium text-muted">
                           {s.months} ({s.label})
                         </label>
-                        <input
-                          type="number"
+                        <NumberInput
                           min={0}
                           value={st?.target ?? 1}
-                          onChange={(e) => {
-                            const val = Number(e.target.value) || 0;
+                          onChange={(val) => {
                             setHabitForm({
                               ...habitForm,
                               stageTargets: habitForm.stageTargets.map((x) =>
@@ -904,26 +1036,48 @@ export const RoadmapPage: React.FC = () => {
                 />
               </div>
             </div>
+            <div>
+              <label className={labelClass}>Live data link (auto-sync across tabs)</label>
+              <select
+                value={msForm.linkedMetric || resolveMilestoneLink(msForm)}
+                onChange={(e) => {
+                  const link = e.target.value as MilestoneMetricLink;
+                  const meta = METRIC_LINK_OPTIONS.find((x) => x.value === link);
+                  setMsForm({
+                    ...msForm,
+                    linkedMetric: link,
+                    unit: link === 'manual' ? msForm.unit : meta?.defaultUnit || msForm.unit,
+                  });
+                }}
+                className={inputClass}
+              >
+                {METRIC_LINK_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div className="grid grid-cols-3 gap-3">
               <div>
-                <label className={labelClass}>Current</label>
-                <input
-                  type="number"
+                <label className={labelClass}>
+                  {(msForm.linkedMetric || 'manual') !== 'manual' ? 'Current (auto)' : 'Current'}
+                </label>
+                <NumberInput
                   value={msForm.currentValue}
-                  onChange={(e) =>
-                    setMsForm({ ...msForm, currentValue: Number(e.target.value) || 0 })
+                  onChange={(val) => setMsForm({ ...msForm, currentValue: val })}
+                  className={
+                    inputClass +
+                    ' font-mono' +
+                    ((msForm.linkedMetric || 'manual') !== 'manual' ? ' opacity-60 pointer-events-none' : '')
                   }
-                  className={inputClass + ' font-mono'}
                 />
               </div>
               <div>
                 <label className={labelClass}>Target</label>
-                <input
-                  type="number"
+                <NumberInput
                   value={msForm.targetValue}
-                  onChange={(e) =>
-                    setMsForm({ ...msForm, targetValue: Number(e.target.value) || 0 })
-                  }
+                  onChange={(val) => setMsForm({ ...msForm, targetValue: val })}
                   className={inputClass + ' font-mono'}
                 />
               </div>

@@ -6,6 +6,7 @@ import { SpotlightCard } from '../components/ui/SpotlightCard';
 import { ProgressRing } from '../components/ui/ProgressRing';
 import { Button, inputClass, labelClass } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
+import { NumberInput } from '../components/ui/NumberInput';
 import { cn, uid } from '../lib/utils';
 import type { Book } from '../types/diary';
 
@@ -112,18 +113,14 @@ export const ReadingPage: React.FC = () => {
               </p>
               <div className="mt-3 flex items-center gap-2 text-xs text-muted">
                 <span>Yearly target:</span>
-                <input
-                  type="number"
+                <NumberInput
                   min={1}
                   max={100}
                   value={data.profile.yearlyBooksTarget}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     updateData((prev) => ({
                       ...prev,
-                      profile: {
-                        ...prev.profile,
-                        yearlyBooksTarget: Number(e.target.value) || 1,
-                      },
+                      profile: { ...prev.profile, yearlyBooksTarget: val || 1 },
                     }))
                   }
                   className="w-16 rounded-lg border border-subtle bg-surface-muted px-2 py-1 font-mono text-xs text-primary"
@@ -326,12 +323,11 @@ export const ReadingPage: React.FC = () => {
             </div>
             <div>
               <label className={labelClass}>Rating (0–5)</label>
-              <input
-                type="number"
+              <NumberInput
                 min={0}
                 max={5}
                 value={form.rating || 0}
-                onChange={(e) => setForm({ ...form, rating: Number(e.target.value) || 0 })}
+                onChange={(v) => setForm({ ...form, rating: v })}
                 className={inputClass + ' font-mono'}
               />
             </div>
@@ -339,21 +335,19 @@ export const ReadingPage: React.FC = () => {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className={labelClass}>Pages read</label>
-              <input
-                type="number"
+              <NumberInput
                 min={0}
                 value={form.pagesRead}
-                onChange={(e) => setForm({ ...form, pagesRead: Number(e.target.value) || 0 })}
+                onChange={(v) => setForm({ ...form, pagesRead: v })}
                 className={inputClass + ' font-mono'}
               />
             </div>
             <div>
               <label className={labelClass}>Total pages</label>
-              <input
-                type="number"
+              <NumberInput
                 min={1}
                 value={form.totalPages}
-                onChange={(e) => setForm({ ...form, totalPages: Number(e.target.value) || 1 })}
+                onChange={(v) => setForm({ ...form, totalPages: v || 1 })}
                 className={inputClass + ' font-mono'}
               />
             </div>

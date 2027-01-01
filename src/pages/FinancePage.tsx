@@ -26,6 +26,7 @@ import { useData } from '../context/DataContext';
 import { SpotlightCard } from '../components/ui/SpotlightCard';
 import { Button, inputClass, labelClass } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
+import { NumberInput } from '../components/ui/NumberInput';
 import { CurrencyAmount } from '../components/ui/CurrencyAmount';
 import { cn, formatSecondaryCurrency, getMonthKey, todayKey, uid } from '../lib/utils';
 import type { SecondaryCurrency, TransactionType } from '../types/diary';
@@ -41,10 +42,10 @@ const TX_TYPES: { value: TransactionType; label: string; color: string }[] = [
 ];
 
 export const FinancePage: React.FC = () => {
-  const { data, updateData, toast } = useData();
+  const { data, metrics, updateData, recordPayout, toast } = useData();
   const [txModal, setTxModal] = useState(false);
   const [settingsModal, setSettingsModal] = useState(false);
-  const [calcAmount, setCalcAmount] = useState<string>('500');
+  const [calcAmount, setCalcAmount] = useState<number>(500);
   const [newRule, setNewRule] = useState('');
   const [filterMonth, setFilterMonth] = useState<string>(getMonthKey(todayKey()));
 
@@ -54,28 +55,24 @@ export const FinancePage: React.FC = () => {
     category: string;
     amountUsd: number;
     description: string;
+    accountId: string;
+    autoAllocateEmergency: boolean;
   }>({
     date: todayKey(),
     type: 'essential',
     category: 'Food',
     amountUsd: 0,
     description: '',
+    accountId: '',
+    autoAllocateEmergency: true,
   });
 
-  if (!data) return null;
+  if (!data || !metrics) return null;
 
-  const efDeposits = data.transactions
-    .filter((t) => t.type === 'savings')
-    .reduce((s, t) => s + t.amountUsd, 0);
-  const efBalance = data.financeSettings.startingEmergencyFundUsd + efDeposits;
-  const efTarget = Math.max(1, data.financeSettings.emergencyFundTargetUsd);
-  const efPct = Math.min(100, Math.round((efBalance / efTarget) * 100));
-  const efUnlocked = efBalance >= data.financeSettings.emergencyFundTargetUsd;
-
-  const investTx = data.transactions
-    .filter((t) => t.type === 'investment')
-    .reduce((s, t) => s + t.amountUsd, 0);
-  const investBalance = data.financeSettings.investmentBalanceUsd + investTx;
+  const efBalance = metrics.emergencyFundUsd;
+  const efPct = metrics.emergencyPct;
+  const efUnlocked = metrics.emergencyUnlocked;
+  const investBalance = metrics.investmentsUsd;
 
   const monthTx = data.transactions.filter((t) => t.date.startsWith(filterMonth));
   const monthIncome = monthTx
@@ -125,10 +122,33 @@ export const FinancePage: React.FC = () => {
   const saveTx = (e: React.FormEvent) => {
     e.preventDefault();
     if (txForm.amountUsd <= 0) return;
-    updateData((prev) => ({
-      ...prev,
-      transactions: [{ id: uid('tx'), ...txForm }, ...prev.transactions],
-    }));
+
+    if (txForm.type === 'payout') {
+      recordPayout({
+        amountUsd: txForm.amountUsd,
+        date: txForm.date,
+        accountId: txForm.accountId || undefined,
+        note: txForm.description,
+        autoAllocateEmergency: txForm.autoAllocateEmergency,
+      });
+    } else {
+      updateData((prev) => ({
+        ...prev,
+        transactions: [
+          {
+            id: uid('tx'),
+            date: txForm.date,
+            type: txForm.type,
+            category: txForm.category,
+            amountUsd: txForm.amountUsd,
+            description: txForm.description,
+          },
+          ...prev.transactions,
+        ],
+      }));
+      toast('Entry saved & synced across Dashboard & Roadmap!');
+    }
+
     setTxModal(false);
     setTxForm({
       date: todayKey(),
@@ -136,13 +156,14 @@ export const FinancePage: React.FC = () => {
       category: 'Food',
       amountUsd: 0,
       description: '',
+      accountId: '',
+      autoAllocateEmergency: true,
     });
-    toast('Entry saved in USD');
   };
 
   const sortedMonthTx = [...monthTx].sort((a, b) => b.date.localeCompare(a.date));
 
-  const numericCalc = Number(calcAmount) || 0;
+  const numericCalc = calcAmount || 0;
 
   return (
     <motion.div
@@ -361,11 +382,10 @@ export const FinancePage: React.FC = () => {
 
           <div>
             <label className={labelClass}>Enter incoming payout / income (USD)</label>
-            <input
-              type="number"
+            <NumberInput
               min={0}
               value={calcAmount}
-              onChange={(e) => setCalcAmount(e.target.value)}
+              onChange={(v) => setCalcAmount(v)}
               className={inputClass + ' font-mono text-base font-semibold'}
             />
           </div>
@@ -394,13 +414,11 @@ export const FinancePage: React.FC = () => {
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <input
-                      type="number"
+                    <NumberInput
                       min={0}
                       max={100}
                       value={rule.percent}
-                      onChange={(e) => {
-                        const val = Number(e.target.value) || 0;
+                      onChange={(val) => {
                         updateData((prev) => ({
                           ...prev,
                           financeSettings: {
@@ -638,15 +656,12 @@ export const FinancePage: React.FC = () => {
             </div>
             <div>
               <label className={labelClass}>Amount (USD)</label>
-              <input
-                type="number"
+              <NumberInput
                 step="0.01"
-                min="0.01"
+                min={0.01}
                 required
-                value={txForm.amountUsd || ''}
-                onChange={(e) =>
-                  setTxForm({ ...txForm, amountUsd: Number(e.target.value) || 0 })
-                }
+                value={txForm.amountUsd}
+                onChange={(v) => setTxForm({ ...txForm, amountUsd: v })}
                 className={inputClass + ' font-mono'}
               />
             </div>
@@ -679,6 +694,38 @@ export const FinancePage: React.FC = () => {
               />
             </div>
           </div>
+          {txForm.type === 'payout' && (
+            <div className="space-y-3 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] p-3">
+              {data.fundedAccounts.length > 0 && (
+                <div>
+                  <label className={labelClass}>Link to funded account (syncs Trading too)</label>
+                  <select
+                    value={txForm.accountId}
+                    onChange={(e) => setTxForm({ ...txForm, accountId: e.target.value })}
+                    className={inputClass + ' py-2 text-xs'}
+                  >
+                    <option value="">General / Unlinked payout</option>
+                    {data.fundedAccounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.firm} {a.label ? `(${a.label})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <label className="flex items-center gap-2 text-xs text-emerald-300">
+                <input
+                  type="checkbox"
+                  checked={txForm.autoAllocateEmergency}
+                  onChange={(e) =>
+                    setTxForm({ ...txForm, autoAllocateEmergency: e.target.checked })
+                  }
+                  className="accent-emerald-400"
+                />
+                Auto-split Emergency Fund &amp; Giving % from this payout
+              </label>
+            </div>
+          )}
           <div>
             <label className={labelClass}>Description</label>
             <input
@@ -708,16 +755,12 @@ export const FinancePage: React.FC = () => {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className={labelClass}>Emergency Fund Goal ($)</label>
-              <input
-                type="number"
+              <NumberInput
                 value={data.financeSettings.emergencyFundTargetUsd}
-                onChange={(e) =>
+                onChange={(v) =>
                   updateData((prev) => ({
                     ...prev,
-                    financeSettings: {
-                      ...prev.financeSettings,
-                      emergencyFundTargetUsd: Number(e.target.value) || 0,
-                    },
+                    financeSettings: { ...prev.financeSettings, emergencyFundTargetUsd: v },
                   }))
                 }
                 className={inputClass + ' font-mono'}
@@ -725,16 +768,12 @@ export const FinancePage: React.FC = () => {
             </div>
             <div>
               <label className={labelClass}>Starting Emergency Cash ($)</label>
-              <input
-                type="number"
+              <NumberInput
                 value={data.financeSettings.startingEmergencyFundUsd}
-                onChange={(e) =>
+                onChange={(v) =>
                   updateData((prev) => ({
                     ...prev,
-                    financeSettings: {
-                      ...prev.financeSettings,
-                      startingEmergencyFundUsd: Number(e.target.value) || 0,
-                    },
+                    financeSettings: { ...prev.financeSettings, startingEmergencyFundUsd: v },
                   }))
                 }
                 className={inputClass + ' font-mono'}
@@ -742,16 +781,12 @@ export const FinancePage: React.FC = () => {
             </div>
             <div>
               <label className={labelClass}>Monthly Essential Budget ($)</label>
-              <input
-                type="number"
+              <NumberInput
                 value={data.financeSettings.monthlyEssentialBudgetUsd}
-                onChange={(e) =>
+                onChange={(v) =>
                   updateData((prev) => ({
                     ...prev,
-                    financeSettings: {
-                      ...prev.financeSettings,
-                      monthlyEssentialBudgetUsd: Number(e.target.value) || 0,
-                    },
+                    financeSettings: { ...prev.financeSettings, monthlyEssentialBudgetUsd: v },
                   }))
                 }
                 className={inputClass + ' font-mono'}
@@ -759,16 +794,12 @@ export const FinancePage: React.FC = () => {
             </div>
             <div>
               <label className={labelClass}>Monthly Impulse Limit ($)</label>
-              <input
-                type="number"
+              <NumberInput
                 value={data.financeSettings.monthlyImpulseLimitUsd}
-                onChange={(e) =>
+                onChange={(v) =>
                   updateData((prev) => ({
                     ...prev,
-                    financeSettings: {
-                      ...prev.financeSettings,
-                      monthlyImpulseLimitUsd: Number(e.target.value) || 0,
-                    },
+                    financeSettings: { ...prev.financeSettings, monthlyImpulseLimitUsd: v },
                   }))
                 }
                 className={inputClass + ' font-mono'}
@@ -776,16 +807,12 @@ export const FinancePage: React.FC = () => {
             </div>
             <div>
               <label className={labelClass}>Gold Reserve Balance ($)</label>
-              <input
-                type="number"
+              <NumberInput
                 value={data.financeSettings.goldBalanceUsd}
-                onChange={(e) =>
+                onChange={(v) =>
                   updateData((prev) => ({
                     ...prev,
-                    financeSettings: {
-                      ...prev.financeSettings,
-                      goldBalanceUsd: Number(e.target.value) || 0,
-                    },
+                    financeSettings: { ...prev.financeSettings, goldBalanceUsd: v },
                   }))
                 }
                 className={inputClass + ' font-mono'}
@@ -793,16 +820,12 @@ export const FinancePage: React.FC = () => {
             </div>
             <div>
               <label className={labelClass}>Gold Target ($)</label>
-              <input
-                type="number"
+              <NumberInput
                 value={data.financeSettings.goldFundTargetUsd}
-                onChange={(e) =>
+                onChange={(v) =>
                   updateData((prev) => ({
                     ...prev,
-                    financeSettings: {
-                      ...prev.financeSettings,
-                      goldFundTargetUsd: Number(e.target.value) || 0,
-                    },
+                    financeSettings: { ...prev.financeSettings, goldFundTargetUsd: v },
                   }))
                 }
                 className={inputClass + ' font-mono'}

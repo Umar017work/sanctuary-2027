@@ -22,12 +22,12 @@ import {
 } from '../lib/utils';
 
 export const ReviewsPage: React.FC = () => {
-  const { data, updateData, toggleHabitForDate, computeDayCompletion, toast } = useData();
+  const { data, metrics, updateData, toggleHabitForDate, computeDayCompletion, toast } = useData();
   const [tab, setTab] = useState<'weekly' | 'monthly' | 'yearend'>('weekly');
   const [weekStart, setWeekStart] = useState<string>(getWeekStartKey(todayKey()));
   const [monthKey, setMonthKey] = useState<string>(getMonthKey(todayKey()));
 
-  if (!data) return null;
+  if (!data || !metrics) return null;
 
   const weekDates = getWeekDates(weekStart);
   const activeHabits = data.habits.filter((h) => h.active);
@@ -142,6 +142,44 @@ export const ReviewsPage: React.FC = () => {
         >
           <Printer className="h-3.5 w-3.5" /> Print Report
         </Button>
+      </div>
+
+      {/* Live 2027 Scorecard (synced from Trading, Money & Reading) */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <SpotlightCard className="p-4">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-muted">
+            Funded Capital
+          </p>
+          <p className="mt-1 font-mono text-xl font-bold text-primary">
+            ${metrics.activeFundedCapitalUsd.toLocaleString()}
+          </p>
+        </SpotlightCard>
+        <SpotlightCard className="p-4">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-muted">
+            Total Payouts
+          </p>
+          <p className="mt-1 font-mono text-xl font-bold text-emerald-400">
+            ${metrics.totalPayoutsUsd.toLocaleString()}
+          </p>
+        </SpotlightCard>
+        <SpotlightCard className="p-4">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-muted">
+            Emergency Reserve
+          </p>
+          <p className="mt-1 font-mono text-xl font-bold text-amber-400">
+            ${metrics.emergencyFundUsd.toLocaleString()}{' '}
+            <span className="text-xs font-normal text-muted">({metrics.emergencyPct}%)</span>
+          </p>
+        </SpotlightCard>
+        <SpotlightCard className="p-4">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-muted">
+            Books Finished
+          </p>
+          <p className="mt-1 font-mono text-xl font-bold text-purple-400">
+            {metrics.booksCompleted}{' '}
+            <span className="text-xs font-normal text-muted">/ {data.profile.yearlyBooksTarget}</span>
+          </p>
+        </SpotlightCard>
       </div>
 
       {/* Tabs */}
