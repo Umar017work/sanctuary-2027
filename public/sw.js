@@ -1,6 +1,6 @@
 // Lightweight PWA service worker for Sanctuary 2027.
-// Caches the app shell cleanly so it installs as a full-screen phone app on Android & iOS.
-const CACHE_NAME = 'sanctuary-2027-v2';
+// Handles offline caching + interactive Yes / No notification actions.
+const CACHE_NAME = 'sanctuary-2027-v3';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -22,7 +22,6 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET' || !req.url.startsWith(self.location.origin)) return;
 
-  // Network-first for HTML & JS so GitHub Pages updates appear promptly
   event.respondWith(
     fetch(req)
       .then((res) => {
@@ -31,5 +30,46 @@ self.addEventListener('fetch', (event) => {
         return res;
       })
       .catch(() => caches.match(req).then((cached) => cached || caches.match('./index.html')))
+  );
+});
+
+// Handle direct Yes / No taps right from the phone notification shade
+self.addEventListener('notificationclick', (event) => {
+  const action = event.action; // 'yes' | 'no' | ''
+  const data = event.notification.data || {};
+  const { blockId, date } = data;
+  event.notification.close();
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      // If an app window is already alive and user tapped Yes/No, apply silently without switching tabs!
+      if ((action === 'yes' || action === 'no') && blockId && date && clientList.length > 0) {
+        for (const client of clientList) {
+          client.postMessage({
+            type: 'CHECKIN_ACTION',
+            action,
+            blockId,
+            date,
+          });
+        }
+        return undefined;
+      }
+
+      // Otherwise focus existing window or open straight to Check-In (carrying the tapped action if any)
+      const query =
+        (action === 'yes' || action === 'no') && blockId && date
+          ? `?answer=${encodeURIComponent(action)}&blockId=${encodeURIComponent(blockId)}&date=${encodeURIComponent(date)}`
+          : '';
+      const targetUrl = `./#/checkin${query}`;
+
+      if (clientList.length > 0) {
+        const focused = clientList[0];
+        if ((action === 'yes' || action === 'no') && blockId && date) {
+          focused.postMessage({ type: 'CHECKIN_ACTION', action, blockId, date });
+        }
+        return focused.focus();
+      }
+      return self.clients.openWindow(targetUrl);
+    })
   );
 });

@@ -464,6 +464,73 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [data, computeDayCompletion]
   );
 
+  // Handle interactive Yes / No taps coming from phone notifications (Service Worker postMessage or deep link)
+  useEffect(() => {
+    if (!user || !data) return;
+
+    const applyAction = (action: 'yes' | 'no', blockId: string, date: string) => {
+      const nowIso = new Date().toISOString();
+      updateDailyLog(date, (prev) => ({
+        ...prev,
+        scheduleDone: {
+          ...prev.scheduleDone,
+          [blockId]: action === 'yes',
+        },
+        checkInResponses: {
+          ...(prev.checkInResponses || {}),
+          [blockId]: {
+            answer: action,
+            answeredAt: nowIso,
+            note: prev.checkInResponses?.[blockId]?.note,
+          },
+        },
+      }));
+      const blk = data.schedule.find((b) => b.id === blockId);
+      toast(
+        action === 'yes'
+          ? `Marked "${blk?.title || 'Task'}" Yes — synced!`
+          : `Logged No for "${blk?.title || 'Task'}"`,
+        action === 'yes' ? 'success' : 'info'
+      );
+    };
+
+    const onSwMessage = (event: MessageEvent) => {
+      const msg = event.data as {
+        type?: string;
+        action?: 'yes' | 'no';
+        blockId?: string;
+        date?: string;
+      };
+      if (msg?.type === 'CHECKIN_ACTION' && (msg.action === 'yes' || msg.action === 'no') && msg.blockId && msg.date) {
+        applyAction(msg.action, msg.blockId, msg.date);
+      }
+    };
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', onSwMessage);
+    }
+
+    // Handle deep-link query when app was opened fresh from a notification tap
+    const hash = window.location.hash || '';
+    const qIdx = hash.indexOf('?');
+    if (qIdx !== -1) {
+      const params = new URLSearchParams(hash.slice(qIdx + 1));
+      const ans = params.get('answer');
+      const blockId = params.get('blockId');
+      const date = params.get('date');
+      if ((ans === 'yes' || ans === 'no') && blockId && date) {
+        applyAction(ans, blockId, date);
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${hash.slice(0, qIdx)}`);
+      }
+    }
+
+    return () => {
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', onSwMessage);
+      }
+    };
+  }, [user, data !== null, updateDailyLog, toast]);
+
   const metrics = useMemo(() => (data ? computeLiveMetrics(data) : null), [data]);
 
   const recordPayout = useCallback(

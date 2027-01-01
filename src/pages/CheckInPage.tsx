@@ -51,24 +51,49 @@ export const CheckInPage: React.FC = () => {
     [data, selectedDate, now]
   );
 
-  // Optional gentle local browser notification when a block becomes due (ONLY if user enabled it)
+  // Optional interactive notification with direct Yes / No action buttons (when user enables Alerts ON)
   useEffect(() => {
     if (!notifEnabled || selectedDate !== todayKey()) return;
     if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+
+    const sendNotification = async (item: EvaluatedBlock, key: string) => {
+      const title = `Did you complete ${item.block.title}?`;
+      const options: NotificationOptions & { actions?: { action: string; title: string }[] } = {
+        body: `Scheduled ${item.block.startTime}–${item.block.endTime}. Tap Yes or No right here.`,
+        icon: './icon.svg',
+        badge: './icon.svg',
+        tag: key,
+        requireInteraction: true,
+        data: { blockId: item.block.id, date: selectedDate },
+        actions: [
+          { action: 'yes', title: '✅ Yes' },
+          { action: 'no', title: '❌ No' },
+        ],
+      };
+
+      try {
+        if ('serviceWorker' in navigator) {
+          const reg = await navigator.serviceWorker.getRegistration();
+          if (reg) {
+            await reg.showNotification(title, options);
+            return;
+          }
+        }
+        new Notification(title, {
+          body: options.body,
+          icon: options.icon,
+          tag: key,
+        });
+      } catch {
+        // Ignore restricted notification contexts
+      }
+    };
 
     for (const item of evaluated) {
       const key = `${selectedDate}:${item.block.id}`;
       if (item.status === 'pending' && !notifiedIdsRef.current.has(key)) {
         notifiedIdsRef.current.add(key);
-        try {
-          new Notification('Sanctuary Check-In', {
-            body: `Did you complete "${item.block.title}" (${item.block.startTime}–${item.block.endTime})?`,
-            icon: './icon.svg',
-            tag: key,
-          });
-        } catch {
-          // Ignore notification errors in restricted contexts
-        }
+        void sendNotification(item, key);
       }
     }
   }, [evaluated, notifEnabled, selectedDate]);
