@@ -36,3 +36,17 @@ create policy "Users delete own vault"
   on public.user_vaults
   for delete
   using (auth.uid() = user_id);
+
+-- Optional: Enable instant Realtime cross-device sync (phone <-> laptop)
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_publication_tables
+    where pubname = 'supabase_realtime'
+      and schemaname = 'public'
+      and tablename = 'user_vaults'
+  ) then
+    alter publication supabase_realtime add table public.user_vaults;
+  end if;
+end $$;

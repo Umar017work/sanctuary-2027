@@ -9,6 +9,7 @@ import {
 } from '../lib/storage';
 import { getActiveStage, todayKey, uid } from '../lib/utils';
 import { computeLiveMetrics, type LiveMetrics } from '../lib/metrics';
+import { getSupabaseClient } from '../lib/supabase';
 import { useAuth } from './AuthContext';
 
 export type SyncStatus = 'idle' | 'saving' | 'saved' | 'error';
@@ -39,6 +40,7 @@ interface DataContextValue {
   computeCurrentStreak: (asOfDate?: string) => number;
   toast: (message: string, tone?: 'success' | 'info' | 'error') => void;
   pushLocalToCloud: () => Promise<void>;
+  pullFromCloud: (silent?: boolean) => Promise<void>;
 }
 
 const DataContext = createContext<DataContextValue | null>(null);
@@ -65,6 +67,12 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [selectedDate, setSelectedDate] = useState<string>(todayKey());
   const [toasts, setToasts] = useState<{ id: number; message: string; tone: 'success' | 'info' | 'error' }[]>([]);
   const saveTimerRef = useRef<number | null>(null);
+  const pendingSaveRef = useRef<boolean>(false);
+  const latestDataRef = useRef<AppData | null>(null);
+
+  useEffect(() => {
+    latestDataRef.current = data;
+  }, [data]);
 
   const toast = useCallback((message: string, tone: 'success' | 'info' | 'error' = 'success') => {
     const id = Date.now() + Math.random();
@@ -98,11 +106,46 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setSyncError(null);
 
       if (user.mode === 'supabase') {
-        const cloud = await loadSupabaseUserData(user.id);
+        const res = await loadSupabaseUserData(user.id);
         if (!cancelled) {
-          if (cloud) {
-            setData(cloud);
-            saveLocalUserData(user.id, cloud);
+          if (res.error) {
+            // Do NOT silently overwrite cloud data on a fetch/RLS/schema error
+            const cached =
+              loadLocalUserData(user.id) ||
+              createDefaultAppData({
+                displayName: user.displayName,
+                country: 'India',
+                template: 'blueprint',
+              });
+            setData(cached);
+            setSyncStatus('error');
+            setSyncError(res.error);
+            toast(`Cloud sync error: ${res.error}`, 'error');
+            setLoading(false);
+            return;
+          }
+
+          if (res.data) {
+            const localCached = loadLocalUserData(user.id);
+            const cloudTime = Date.parse(res.data.updatedAt || '') || 0;
+            const localTime = Date.parse(localCached?.updatedAt || '') || 0;
+            // Always prefer newer cloud snapshot; only keep local if strictly newer
+            if (localCached && localTime > cloudTime && localCached.updatedAt) {
+              setData(localCached);
+              try {
+                await saveSupabaseUserData(user.id, localCached);
+                setSyncStatus('saved');
+              } catch (err) {
+                const msg = err instanceof Error ? err.message : 'Cloud push failed';
+                setSyncStatus('error');
+                setSyncError(msg);
+                toast(`Sync failed: ${msg}`, 'error');
+              }
+            } else {
+              setData(res.data);
+              saveLocalUserData(user.id, res.data);
+              setSyncStatus('saved');
+            }
           } else {
             const seedRaw = localStorage.getItem(`sanctuary2027_seed_${user.id}`);
             const fallback =
@@ -118,11 +161,14 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
             saveLocalUserData(user.id, fallback);
             try {
               await saveSupabaseUserData(user.id, fallback);
+              setSyncStatus('saved');
             } catch (err) {
-              setSyncError(err instanceof Error ? err.message : 'Cloud seed failed');
+              const msg = err instanceof Error ? err.message : 'Cloud seed failed';
+              setSyncStatus('error');
+              setSyncError(msg);
+              toast(`Cloud save failed: ${msg}`, 'error');
             }
           }
-          setSyncStatus('saved');
           setLoading(false);
         }
         return;
@@ -149,6 +195,101 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [user]);
 
+  const pullFromCloud = useCallback(
+    async (silent = true) => {
+      if (!user || user.mode !== 'supabase' || pendingSaveRef.current) return;
+      const res = await loadSupabaseUserData(user.id);
+      if (res.error) {
+        setSyncStatus('error');
+        setSyncError(res.error);
+        if (!silent) toast(`Sync error: ${res.error}`, 'error');
+        return;
+      }
+      if (!res.data) {
+        if (!silent) toast('No newer cloud data found.', 'info');
+        return;
+      }
+      const current = latestDataRef.current;
+      const cloudTime = Date.parse(res.data.updatedAt || '') || 0;
+      const currentTime = Date.parse(current?.updatedAt || '') || 0;
+      if (!current || cloudTime > currentTime) {
+        setData(res.data);
+        saveLocalUserData(user.id, res.data);
+        setSyncStatus('saved');
+        setSyncError(null);
+        if (!silent) toast('Updated with latest cloud changes!');
+      } else {
+        setSyncStatus('saved');
+        setSyncError(null);
+        if (!silent) toast('Already up to date!', 'info');
+      }
+    },
+    [user, toast]
+  );
+
+  // Real-time cross-device sync (phone <-> laptop) via Supabase Realtime + focus/visibility/online refresh
+  useEffect(() => {
+    if (!user || user.mode !== 'supabase') return;
+
+    const handleVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void pullFromCloud(true);
+      }
+    };
+    const handleFocus = () => void pullFromCloud(true);
+    const handleOnline = () => void pullFromCloud(true);
+
+    document.addEventListener('visibilitychange', handleVisible);
+    window.addEventListener('focus', handleFocus);
+    window.addEventListener('online', handleOnline);
+
+    // Lightweight fallback poll while tab is visible (catches changes even if Realtime isn't enabled on table)
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void pullFromCloud(true);
+      }
+    }, 20_000);
+
+    // Instant Realtime push if user enables Realtime on public.user_vaults
+    const client = getSupabaseClient();
+    const channel = client
+      ?.channel(`vault_${user.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'user_vaults',
+          filter: `user_id=eq.${user.id}`,
+        },
+        (payload) => {
+          if (pendingSaveRef.current) return;
+          const next = (payload.new as { payload?: AppData })?.payload;
+          if (!next) return;
+          const current = latestDataRef.current;
+          const cloudTime = Date.parse(next.updatedAt || '') || 0;
+          const currentTime = Date.parse(current?.updatedAt || '') || 0;
+          if (!current || cloudTime > currentTime) {
+            setData(next);
+            saveLocalUserData(user.id, next);
+            setSyncStatus('saved');
+            setSyncError(null);
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisible);
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('online', handleOnline);
+      window.clearInterval(intervalId);
+      if (channel && client) {
+        void client.removeChannel(channel);
+      }
+    };
+  }, [user, pullFromCloud]);
+
   const persist = useCallback(
     (next: AppData) => {
       if (!user) return;
@@ -157,6 +298,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setSyncStatus('saved');
         return;
       }
+      pendingSaveRef.current = true;
       setSyncStatus('saving');
       setSyncError(null);
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
@@ -164,13 +306,18 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         try {
           await saveSupabaseUserData(user.id, next);
           setSyncStatus('saved');
+          setSyncError(null);
         } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Sync failed';
           setSyncStatus('error');
-          setSyncError(err instanceof Error ? err.message : 'Sync failed');
+          setSyncError(msg);
+          toast(`Sync failed: ${msg}`, 'error');
+        } finally {
+          pendingSaveRef.current = false;
         }
-      }, 650);
+      }, 350);
     },
-    [user]
+    [user, toast]
   );
 
   const updateData = useCallback(
@@ -429,6 +576,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         computeCurrentStreak,
         toast,
         pushLocalToCloud,
+        pullFromCloud,
       }}
     >
       {children}

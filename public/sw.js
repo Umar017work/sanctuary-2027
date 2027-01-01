@@ -1,6 +1,6 @@
 // Lightweight PWA service worker for Sanctuary 2027.
 // Caches the app shell cleanly so it installs as a full-screen phone app on Android & iOS.
-const CACHE_NAME = 'sanctuary-2027-v1';
+const CACHE_NAME = 'sanctuary-2027-v2';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

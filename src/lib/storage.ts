@@ -117,19 +117,22 @@ export function saveLocalUserData(userId: string, data: AppData) {
 }
 
 // Supabase Cloud Storage — Row Level Security guarantees auth.uid() = user_id
-export async function loadSupabaseUserData(userId: string): Promise<AppData | null> {
+export async function loadSupabaseUserData(userId: string): Promise<{
+  data: AppData | null;
+  error: string | null;
+}> {
   const client = getSupabaseClient();
-  if (!client) return null;
+  if (!client) return { data: null, error: 'Supabase client not configured.' };
   const { data, error } = await client
     .from('user_vaults')
     .select('payload')
     .eq('user_id', userId)
     .maybeSingle();
   if (error) {
-    console.warn('Supabase load warning:', error.message);
-    return null;
+    console.warn('Supabase load error:', error.message);
+    return { data: null, error: error.message };
   }
-  return (data?.payload as AppData) ?? null;
+  return { data: (data?.payload as AppData) ?? null, error: null };
 }
 
 export async function saveSupabaseUserData(userId: string, payload: AppData): Promise<void> {

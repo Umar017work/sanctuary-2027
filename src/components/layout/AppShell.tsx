@@ -11,6 +11,7 @@ import {
   MessageCircleHeart,
   Moon,
   NotebookPen,
+  RefreshCw,
   Settings,
   ShieldAlert,
   Sparkles,
@@ -30,7 +31,16 @@ interface AppShellProps {
 
 export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   const { user, signOut } = useAuth();
-  const { data, syncStatus, selectedDate, updateDailyLog, getOrCreateLog, updateData } = useData();
+  const {
+    data,
+    syncStatus,
+    syncError,
+    selectedDate,
+    updateDailyLog,
+    getOrCreateLog,
+    updateData,
+    pullFromCloud,
+  } = useData();
   const location = useLocation();
 
   if (!data || !user) return null;
@@ -208,6 +218,32 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           </div>
 
           <div className="flex items-center gap-2">
+            {/* Live Sync Pill (visible on mobile & desktop!) */}
+            {user.mode === 'supabase' && (
+              <button
+                type="button"
+                onClick={() => void pullFromCloud(false)}
+                title={syncError || 'Tap to sync latest changes from Supabase'}
+                className={cn(
+                  'inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-medium transition',
+                  syncStatus === 'error'
+                    ? 'border-rose-500/40 bg-rose-500/12 text-rose-400'
+                    : syncStatus === 'saving'
+                    ? 'border-amber-400/35 bg-amber-400/10 text-amber-400'
+                    : 'border-subtle bg-surface-muted/50 text-emerald-400 hover:text-primary'
+                )}
+              >
+                <RefreshCw className={cn('h-3 w-3', syncStatus === 'saving' && 'animate-spin')} />
+                <span className="hidden sm:inline">
+                  {syncStatus === 'error'
+                    ? 'Sync Error'
+                    : syncStatus === 'saving'
+                    ? 'Saving…'
+                    : 'Synced'}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={toggleBadDayMode}
@@ -248,6 +284,24 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
             </button>
           </div>
         </header>
+
+        {/* Visible Cloud Sync Error Banner */}
+        {syncError && (
+          <div className="mx-auto mt-3 max-w-[1320px] px-4 sm:px-6 lg:px-8 no-print">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-300">
+              <span>
+                <strong>Sync error:</strong> {syncError}
+              </span>
+              <button
+                type="button"
+                onClick={() => void pullFromCloud(false)}
+                className="rounded-lg border border-rose-500/40 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/20"
+              >
+                Retry Sync
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Page Container */}
         <main className="mx-auto w-full max-w-[1320px] px-4 pb-24 pt-6 sm:px-6 lg:px-8 lg:pb-12">
