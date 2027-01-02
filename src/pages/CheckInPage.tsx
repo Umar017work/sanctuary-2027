@@ -8,15 +8,27 @@ import {
   Clock,
   MessageCircleHeart,
   RotateCcw,
+  Send,
   Smartphone,
   Sparkles,
   X,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
 import { SpotlightCard } from '../components/ui/SpotlightCard';
 import { Button, inputClass } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
 import { evaluateScheduleCheckIns, type EvaluatedBlock } from '../lib/checkin';
+import {
+  getDeviceTimezone,
+  getPushSupportStatus,
+  getVapidPublicKey,
+  isDevicePushSubscribed,
+  sendTestPushNotification,
+  subscribeDeviceToPush,
+  syncPushSubscriptionIfActive,
+  unsubscribeDeviceFromPush,
+} from '../lib/push';
 import { cn, formatReadableDate, todayKey } from '../lib/utils';
 
 const DELAY_OPTIONS = [
@@ -29,17 +41,43 @@ const DELAY_OPTIONS = [
 ];
 
 export const CheckInPage: React.FC = () => {
+  const { user } = useAuth();
   const { data, selectedDate, setSelectedDate, updateDailyLog, updateData, toast } = useData();
   const [now, setNow] = useState(() => new Date());
   const [installModal, setInstallModal] = useState(false);
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushIssue, setPushIssue] = useState<string | null>(null);
+  const [testingPush, setTestingPush] = useState(false);
   const notifiedIdsRef = useRef<Set<string>>(new Set());
+
+  const pushSupport = getPushSupportStatus();
+  const hasVapidKey = Boolean(getVapidPublicKey());
+  const isCloudUser = user?.mode === 'supabase';
+  const deviceTimezone = getDeviceTimezone();
 
   // Tick every 30s so newly due blocks appear live without refreshing
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 30_000);
     return () => window.clearInterval(id);
   }, []);
+
+  // Inspect existing Web Push subscription & keep device timezone fresh in Supabase
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      const subActive = await isDevicePushSubscribed();
+      if (!active) return;
+      setPushSubscribed(subActive);
+      if (subActive && isCloudUser && user?.id) {
+        await syncPushSubscriptionIfActive(user.id);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isCloudUser, user?.id]);
 
   if (!data) return null;
 
@@ -51,9 +89,9 @@ export const CheckInPage: React.FC = () => {
     [data, selectedDate, now]
   );
 
-  // Optional interactive notification with direct Yes / No action buttons (when user enables Alerts ON)
+  // Fallback in-app notification with direct Yes / No action buttons (skipped when real background Web Push is active)
   useEffect(() => {
-    if (!notifEnabled || selectedDate !== todayKey()) return;
+    if (!notifEnabled || pushSubscribed || selectedDate !== todayKey()) return;
     if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
 
     const sendNotification = async (item: EvaluatedBlock, key: string) => {
@@ -96,7 +134,7 @@ export const CheckInPage: React.FC = () => {
         void sendNotification(item, key);
       }
     }
-  }, [evaluated, notifEnabled, selectedDate]);
+  }, [evaluated, notifEnabled, pushSubscribed, selectedDate]);
 
   const activeMessages = evaluated.filter(
     (e) => e.status === 'pending' || e.status === 'yes' || e.status === 'no' || e.status === 'snooze'
@@ -134,27 +172,102 @@ export const CheckInPage: React.FC = () => {
   };
 
   const toggleNotifications = async () => {
+    if (pushBusy) return;
     if (notifEnabled) {
-      updateData((prev) => ({
-        ...prev,
-        profile: { ...prev.profile, checkInNotifications: false },
-      }));
-      toast('Notifications turned off — quiet in-app mode', 'info');
+      setPushBusy(true);
+      try {
+        await unsubscribeDeviceFromPush(isCloudUser ? user?.id : undefined);
+        setPushSubscribed(false);
+        setPushIssue(null);
+        updateData((prev) => ({
+          ...prev,
+          profile: { ...prev.profile, checkInNotifications: false },
+        }));
+        toast('Notifications turned off — quiet in-app mode', 'info');
+      } finally {
+        setPushBusy(false);
+      }
       return;
     }
+
+    if (pushSupport === 'ios-needs-install') {
+      setInstallModal(true);
+      toast('On iPhone, add Sanctuary to your Home Screen first to enable background alerts.', 'info');
+      return;
+    }
+
     if (typeof Notification === 'undefined') {
       toast('This browser does not support notifications — quiet in-app mode works great!', 'info');
       return;
     }
-    const perm = await Notification.requestPermission();
-    if (perm === 'granted') {
+
+    setPushBusy(true);
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') {
+        toast('Permission blocked — quiet in-app Check-In still works smoothly.', 'info');
+        return;
+      }
+
       updateData((prev) => ({
         ...prev,
         profile: { ...prev.profile, checkInNotifications: true },
       }));
-      toast('Gentle check-in notifications enabled!');
-    } else {
-      toast('Permission blocked — quiet in-app Check-In still works smoothly.', 'info');
+
+      if (isCloudUser && user?.id) {
+        const res = await subscribeDeviceToPush(user.id);
+        if (res.cloudSynced) {
+          setPushSubscribed(true);
+          setPushIssue(null);
+          toast('Background phone alerts enabled — works even when the app is closed!');
+        } else {
+          setPushSubscribed(false);
+          setPushIssue(res.reason || 'Background push not configured yet.');
+          toast(
+            `Alerts ON in-app. Background push pending: ${res.reason || 'finish server setup'}`,
+            'info'
+          );
+        }
+      } else {
+        setPushSubscribed(false);
+        setPushIssue('Connect Supabase Cloud Sync for alerts when the app is closed.');
+        toast('In-app notifications enabled! Connect Supabase for closed-app phone alerts.', 'info');
+      }
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const retryBackgroundPush = async () => {
+    if (!isCloudUser || !user?.id || pushBusy) return;
+    setPushBusy(true);
+    try {
+      const res = await subscribeDeviceToPush(user.id);
+      if (res.cloudSynced) {
+        setPushSubscribed(true);
+        setPushIssue(null);
+        toast('Background push connected on this device!');
+      } else {
+        setPushIssue(res.reason || 'Could not subscribe this device.');
+        toast(res.reason || 'Could not enable background push.', 'error');
+      }
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleTestPush = async () => {
+    if (testingPush) return;
+    setTestingPush(true);
+    try {
+      const res = await sendTestPushNotification();
+      if (res.ok) {
+        toast('Test notification sent! Check your phone shade.');
+      } else {
+        toast(res.error || 'Could not send test notification.', 'error');
+      }
+    } finally {
+      setTestingPush(false);
     }
   };
 
@@ -190,16 +303,17 @@ export const CheckInPage: React.FC = () => {
           </Button>
           <button
             type="button"
+            disabled={pushBusy}
             onClick={() => void toggleNotifications()}
             className={cn(
-              'inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition',
+              'inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition disabled:opacity-60',
               notifEnabled
                 ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-400'
                 : 'border-subtle bg-surface-muted/60 text-secondary hover:text-primary'
             )}
           >
             {notifEnabled ? <Bell className="h-3.5 w-3.5" /> : <BellOff className="h-3.5 w-3.5" />}
-            {notifEnabled ? 'Alerts ON' : 'Quiet Mode'}
+            {pushBusy ? 'Updating…' : notifEnabled ? 'Alerts ON' : 'Quiet Mode'}
           </button>
         </div>
       </div>
@@ -253,6 +367,64 @@ export const CheckInPage: React.FC = () => {
           </div>
         </div>
       </SpotlightCard>
+
+      {/* Background Web Push Status Strip */}
+      {(notifEnabled || pushSupport === 'ios-needs-install') && (
+        <div
+          className={cn(
+            'flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs',
+            pushSubscribed && notifEnabled
+              ? 'border-emerald-500/25 bg-emerald-500/8 text-emerald-300'
+              : 'border-amber-400/25 bg-amber-400/8 text-secondary'
+          )}
+        >
+          <div className="min-w-0 flex-1">
+            {pushSupport === 'ios-needs-install' ? (
+              <span>
+                <strong className="text-primary">iPhone tip:</strong> Tap <strong>Install App</strong> above and open Sanctuary from your Home Screen to receive alerts when closed.
+              </span>
+            ) : pushSubscribed ? (
+              <span>
+                <strong className="text-emerald-400">Background push active</strong> on this device ({deviceTimezone}) — alerts arrive even when closed.
+              </span>
+            ) : (
+              <span>
+                <strong className="text-primary">In-app alerts only:</strong>{' '}
+                {pushIssue ||
+                  (!isCloudUser
+                    ? 'Connect Supabase Cloud Sync to receive closed-app phone alerts.'
+                    : !hasVapidKey
+                    ? 'Add VITE_VAPID_PUBLIC_KEY to GitHub Secrets & deploy send-checkins to receive closed-app alerts.'
+                    : 'Tap Activate to connect background push on this device.')}
+              </span>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {pushSubscribed && isCloudUser && (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={testingPush}
+                onClick={() => void handleTestPush()}
+              >
+                <Send className="h-3 w-3 text-emerald-400" />
+                {testingPush ? 'Sending…' : 'Send Test'}
+              </Button>
+            )}
+            {notifEnabled && !pushSubscribed && isCloudUser && pushSupport === 'supported' && hasVapidKey && (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={pushBusy}
+                onClick={() => void retryBackgroundPush()}
+              >
+                <Bell className="h-3 w-3 text-amber-400" />
+                {pushBusy ? 'Connecting…' : 'Activate'}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Chat Thread Container */}
       <SpotlightCard className="p-5 sm:p-6">
@@ -501,7 +673,7 @@ export const CheckInPage: React.FC = () => {
             </ol>
           </div>
           <p className="text-muted">
-            Once installed, Sanctuary opens full-screen like a dedicated private app. Your check-ins stay completely quiet inside this tab (unless you switch on <strong>Alerts ON</strong> above) and sync directly with your private Supabase diary.
+            Once installed, Sanctuary opens full-screen like a dedicated private app. On both Android and iPhone (iOS 16.4+), turning on <strong>Alerts ON</strong> enables real background check-in notifications synced directly with your private Supabase diary.
           </p>
           <div className="flex justify-end">
             <Button size="sm" onClick={() => setInstallModal(false)}>

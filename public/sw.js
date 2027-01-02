@@ -1,6 +1,6 @@
 // Lightweight PWA service worker for Sanctuary 2027.
-// Handles offline caching + interactive Yes / No notification actions.
-const CACHE_NAME = 'sanctuary-2027-v3';
+// Handles offline caching + background Web Push + interactive Yes / No notification actions.
+const CACHE_NAME = 'sanctuary-2027-v4';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -33,6 +33,43 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
+// Receive real background Web Push notifications even when the app is closed / phone is locked
+self.addEventListener('push', (event) => {
+  let payload = {};
+  if (event.data) {
+    try {
+      payload = event.data.json();
+    } catch {
+      payload = { body: event.data.text() };
+    }
+  }
+
+  const title = payload.title || 'Sanctuary 2027 Check-In';
+  const isTest = Boolean(payload.test);
+  const options = {
+    body: payload.body || 'Time for a quick Yes / No check-in.',
+    icon: './icon.svg',
+    badge: './icon.svg',
+    tag: payload.tag || (payload.blockId && payload.date ? `${payload.date}:${payload.blockId}` : 'sanctuary-checkin'),
+    requireInteraction: !isTest,
+    renotify: isTest,
+    data: {
+      blockId: payload.blockId || '',
+      date: payload.date || '',
+      url: payload.url || './#/checkin',
+    },
+  };
+
+  if (!isTest && payload.blockId && payload.date) {
+    options.actions = [
+      { action: 'yes', title: '✅ Yes' },
+      { action: 'no', title: '❌ No' },
+    ];
+  }
+
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
 // Handle direct Yes / No taps right from the phone notification shade
 self.addEventListener('notificationclick', (event) => {
   const action = event.action; // 'yes' | 'no' | ''
@@ -60,7 +97,7 @@ self.addEventListener('notificationclick', (event) => {
         (action === 'yes' || action === 'no') && blockId && date
           ? `?answer=${encodeURIComponent(action)}&blockId=${encodeURIComponent(blockId)}&date=${encodeURIComponent(date)}`
           : '';
-      const targetUrl = `./#/checkin${query}`;
+      const targetUrl = query ? `./#/checkin${query}` : (data.url || './#/checkin');
 
       if (clientList.length > 0) {
         const focused = clientList[0];

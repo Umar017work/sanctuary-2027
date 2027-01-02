@@ -39,3 +39,20 @@ GitHub Pages only hosts static files, so to sync your private diary across phone
 5. Sign up both accounts with email & password, then in **Supabase → Authentication → Providers → Email** you can optionally disable public signups so nobody else can create an account.
 
 *(Without Supabase configured, the app works immediately in **Local Private Vault** mode with salted SHA-256 password hashing per user in the browser.)*
+
+## Enabling Background Phone Notifications (Free Web Push)
+To receive check-in notifications directly from Sanctuary 2027 even when the app is closed or your phone is locked (no Telegram, no extra apps):
+1. **Run the updated SQL:** Open **Supabase → SQL Editor** and re-run [`supabase/schema.sql`](supabase/schema.sql) to create `push_subscriptions` and `sent_push_log`.
+2. **Generate free VAPID keys:**
+   ```bash
+   node scripts/generate-vapid.mjs
+   ```
+   - Add `VITE_VAPID_PUBLIC_KEY` to your **GitHub repo → Settings → Secrets and variables → Actions**.
+   - Add `VAPID_KEYS_JSON`, `CRON_SECRET`, and `VAPID_SUBJECT` to **Supabase → Edge Functions → Secrets**.
+3. **Deploy the Edge Function:**
+   ```bash
+   npx supabase functions deploy send-checkins --no-verify-jwt
+   ```
+   *(Or create a function named `send-checkins` in the Supabase Dashboard, paste [`supabase/functions/send-checkins/index.ts`](supabase/functions/send-checkins/index.ts), and disable **Verify JWT**.)*
+4. **Enable the 5-minute scheduler:** In **Supabase → Database → Extensions**, enable **`pg_cron`** and **`pg_net`**, then run the commented `select cron.schedule(...)` block at the bottom of [`supabase/schema.sql`](supabase/schema.sql) with your project URL and `CRON_SECRET`. *(This also prevents the Supabase free project from pausing after 7 days!)*
+5. Push your code to `main`, open the live app on your phone (on iPhone, add it to Home Screen via Safari → Share → **Add to Home Screen**), go to **Check-In**, toggle **Alerts ON**, and tap **Send Test**.
